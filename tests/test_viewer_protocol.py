@@ -1,0 +1,62 @@
+import asyncio
+import json
+import struct
+import urllib.request
+
+import joltsim
+from joltsim.viewer import ViewerServer
+import websockets
+
+
+def test_scene_metadata_and_viewer_protocol():
+    w = joltsim.World()
+    w.add_ground_plane()
+    panda = joltsim.load_urdf(joltsim.get_asset_path("franka_panda/panda.urdf"), fixed_base=True)
+    w.add_articulation(panda.desc)
+
+    meta = w.get_scene_metadata()
+    assert len(meta["bodies"]) == w.num_bodies
+    assert len(meta["joints"]) > 0
+    assert any(j["is_actuated"] for j in meta["joints"])
+
+    srv = ViewerServer(w, host="127.0.0.1", port=0)
+    srv.start(block=False, open_browser=False)
+    try:
+        # 1. HTTP static serving
+        with urllib.request.urlopen(srv.url + "/") as resp:
+            assert resp.status == 200
+            html = resp.read().decode("utf-8")
+            assert "JoltSim Studio" in html
+
+        # 2. WebSocket metadata + binary JSV1 frame + commands
+        async def _check_ws():
+            ws_url = srv.url.replace("http://", "ws://") + "/ws"
+            async with websockets.connect(ws_url) as ws:
+                meta_msg = json.loads(await ws.recv())
+                assert meta_msg["type"] == "scene_metadata"
+                assert meta_msg["nb"] == w.num_bodies
+
+                frame = await ws.recv()
+                assert isinstance(frame, (bytes, bytearray))
+                assert frame[:4] == b"JSV1"
+                magic, frame_id, sim_time, sps, err_mm, paused, vmode, n_envs, nb, nu, nc, nr, nsv = struct.unpack(
+                    "<4sIfffBB2xIIIIII", frame[:48]
+                )
+                assert nb == w.num_bodies
+                assert nu == w.nu
+                assert (len(frame) - 48) % 4 == 0
+
+                await ws.send(json.dumps({"cmd": "pause"}))
+                await ws.send(json.dumps({"cmd": "save_snapshot"}))
+                await ws.send(json.dumps({"cmd": "set_ctrl", "index": 0, "value": 0.25}))
+                art0_links = [b for b in meta_msg["bodies"] if b["art_idx"] == 0]
+                last_link_idx = art0_links[-1]["link_idx"]
+                await ws.send(json.dumps({"cmd": "solve_ik", "art_idx": 0, "link_idx": last_link_idx, "pos": [0.4, 0.0, 0.5]}))
+                await ws.send(json.dumps({"cmd": "set_speed", "speed": 0.5}))
+                await ws.send(json.dumps({"cmd": "step"}))
+                await ws.send(json.dumps({"cmd": "load_snapshot"}))
+                await ws.send(json.dumps({"cmd": "reset"}))
+
+        asyncio.run(_check_ws())
+    finally:
+        srv.stop()

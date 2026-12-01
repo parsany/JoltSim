@@ -153,4 +153,36 @@ struct SoftBodyDesc {
     bool faces_double_sided = true;
 };
 
+struct SceneBodyMeta {
+    uint32_t body_idx = 0;
+    std::string name;
+    float mass = 1.0f;
+    bool is_static = false;
+    int32_t art_idx = -1;
+    int32_t link_idx = -1;
+    std::vector<ShapeDesc> shapes;
+};
+
+struct SceneJointMeta {
+    uint32_t art_idx = 0;
+    uint32_t joint_idx = 0;
+    std::string name;
+    JointType type = JointType::Revolute;
+    uint32_t parent_body_idx = 0;
+    uint32_t child_body_idx = 0;
+    float lower_limit = -3.14159265f;
+    float upper_limit = 3.14159265f;
+    bool is_actuated = false;
+    uint32_t ctrl_offset = 0;
+    uint32_t qpos_offset = 0;
+};
+
+struct SceneSoftBodyMeta {
+    uint32_t sb_idx = 0;
+    std::string name;
+    uint32_t num_vertices = 0;
+    uint32_t num_faces = 0;
+    std::vector<uint32_t> faces;
+};
+
 } // namespace joltsim

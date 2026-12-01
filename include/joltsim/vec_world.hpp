@@ -76,6 +76,10 @@ public:
     uint32_t nu() const { return nu_; }
     uint32_t num_joints() const { return nj_; }
 
+    const std::vector<SceneBodyMeta>& scene_bodies() const { return worlds_[0]->scene_bodies(); }
+    const std::vector<SceneJointMeta>& scene_joints() const { return worlds_[0]->scene_joints(); }
+    const std::vector<SceneSoftBodyMeta>& scene_soft_bodies() const { return worlds_[0]->scene_soft_bodies(); }
+
     // Contiguous (N, D) 64-byte aligned buffers
     float* qpos_data() { return qpos_.data(); }
     float* qvel_data() { return qvel_.data(); }

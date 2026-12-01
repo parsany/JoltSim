@@ -19,6 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Studio Web UI
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
       - name: Build wheels
         uses: pypa/cibuildwheel@v2.22
         env:

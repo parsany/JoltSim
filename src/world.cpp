@@ -357,6 +357,15 @@ uint32_t World::add_body(const BodyDesc& desc) {
         to_jph_quat(desc.quat),
         desc.is_static,
     });
+    scene_bodies_.push_back(SceneBodyMeta{
+        idx,
+        desc.name.empty() ? ("body_" + std::to_string(idx)) : desc.name,
+        desc.is_static ? 0.0f : desc.mass,
+        desc.is_static,
+        -1,
+        -1,
+        desc.collision_shapes,
+    });
     broadphase_dirty_ = true;
     has_initial_snapshot_ = false;
 
@@ -585,6 +594,35 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
     total_joints_ += art.num_joints;
 
     const uint32_t art_idx = static_cast<uint32_t>(articulations_.size());
+    for (uint32_t li = 0; li < desc.links.size(); ++li) {
+        const auto& ld = desc.links[li];
+        const bool link_static = ld.is_static || (desc.fixed_base && li == 0);
+        scene_bodies_.push_back(SceneBodyMeta{
+            art.body_idx_base + li,
+            ld.name.empty() ? ("link_" + std::to_string(li)) : ld.name,
+            link_static ? 0.0f : ld.mass,
+            link_static,
+            static_cast<int32_t>(art_idx),
+            static_cast<int32_t>(li),
+            ld.collision_shapes,
+        });
+    }
+    for (uint32_t ji = 0; ji < art.joints.size(); ++ji) {
+        const auto& jr = art.joints[ji];
+        scene_joints_.push_back(SceneJointMeta{
+            art_idx,
+            ji,
+            jr.name.empty() ? ("joint_" + std::to_string(ji)) : jr.name,
+            jr.type,
+            art.body_idx_base + jr.parent_link_idx,
+            art.body_idx_base + jr.child_link_idx,
+            jr.lower_limit,
+            jr.upper_limit,
+            jr.is_actuated,
+            art.ctrl_base + jr.ctrl_offset,
+            art.qpos_base + jr.qpos_offset,
+        });
+    }
     articulations_.push_back(std::move(art));
     broadphase_dirty_ = true;
     has_initial_snapshot_ = false;
@@ -1019,6 +1057,13 @@ uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
     }
 
     const uint32_t sb_idx = static_cast<uint32_t>(soft_bodies_.size());
+    SceneSoftBodyMeta sb_meta;
+    sb_meta.sb_idx = sb_idx;
+    sb_meta.name = desc.name.empty() ? ("soft_body_" + std::to_string(sb_idx)) : desc.name;
+    sb_meta.num_vertices = rt.num_vertices;
+    sb_meta.num_faces = rt.num_faces;
+    sb_meta.faces.assign(rt.faces.data(), rt.faces.data() + static_cast<size_t>(rt.num_faces) * 3);
+    scene_soft_bodies_.push_back(std::move(sb_meta));
     soft_bodies_.push_back(std::move(rt));
     broadphase_dirty_ = true;
     has_initial_snapshot_ = false;

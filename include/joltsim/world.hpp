@@ -86,6 +86,10 @@ public:
     uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
     uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
 
+    const std::vector<SceneBodyMeta>& scene_bodies() const { return scene_bodies_; }
+    const std::vector<SceneJointMeta>& scene_joints() const { return scene_joints_; }
+    const std::vector<SceneSoftBodyMeta>& scene_soft_bodies() const { return scene_soft_bodies_; }
+
     // Soft body accessors
     uint32_t soft_body_vertex_count(uint32_t sb_idx) const;
     uint32_t soft_body_face_count(uint32_t sb_idx) const;
@@ -177,6 +181,10 @@ private:
 
     AlignedBuffer<RayHit, 32> ray_hits_;
     uint32_t last_ray_count_ = 0;
+
+    std::vector<SceneBodyMeta> scene_bodies_;
+    std::vector<SceneJointMeta> scene_joints_;
+    std::vector<SceneSoftBodyMeta> scene_soft_bodies_;
 };
 
 } // namespace joltsim

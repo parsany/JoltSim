@@ -108,6 +108,73 @@ nb::object make_rayhit_view_2d(nb::handle owner, nb::handle rayhit_dtype, const 
 
 } // namespace
 
+static nb::dict scene_metadata_to_dict(
+    const std::vector<joltsim::SceneBodyMeta>& bodies,
+    const std::vector<joltsim::SceneJointMeta>& joints,
+    const std::vector<joltsim::SceneSoftBodyMeta>& soft_bodies) {
+    nb::list b_list;
+    for (const auto& b : bodies) {
+        nb::dict bd;
+        bd["body_idx"] = b.body_idx;
+        bd["name"] = b.name;
+        bd["mass"] = b.mass;
+        bd["is_static"] = b.is_static;
+        bd["art_idx"] = b.art_idx;
+        bd["link_idx"] = b.link_idx;
+        nb::list shapes;
+        for (const auto& s : b.shapes) {
+            nb::dict sd;
+            sd["type"] = static_cast<int>(s.type);
+            sd["half_extents"] = std::vector<float>{s.half_extents[0], s.half_extents[1], s.half_extents[2]};
+            sd["radius"] = s.radius;
+            sd["half_height"] = s.half_height;
+            sd["local_pos"] = std::vector<float>{s.local_pos[0], s.local_pos[1], s.local_pos[2]};
+            sd["local_quat"] = std::vector<float>{s.local_quat[0], s.local_quat[1], s.local_quat[2], s.local_quat[3]};
+            if (s.type == joltsim::ShapeType::ConvexHull || s.type == joltsim::ShapeType::Mesh) {
+                sd["vertices"] = s.vertices;
+                sd["indices"] = s.indices;
+            }
+            shapes.append(std::move(sd));
+        }
+        bd["shapes"] = std::move(shapes);
+        b_list.append(std::move(bd));
+    }
+
+    nb::list j_list;
+    for (const auto& j : joints) {
+        nb::dict jd;
+        jd["art_idx"] = j.art_idx;
+        jd["joint_idx"] = j.joint_idx;
+        jd["name"] = j.name;
+        jd["type"] = static_cast<int>(j.type);
+        jd["parent_body_idx"] = j.parent_body_idx;
+        jd["child_body_idx"] = j.child_body_idx;
+        jd["lower_limit"] = j.lower_limit;
+        jd["upper_limit"] = j.upper_limit;
+        jd["is_actuated"] = j.is_actuated;
+        jd["ctrl_offset"] = j.ctrl_offset;
+        jd["qpos_offset"] = j.qpos_offset;
+        j_list.append(std::move(jd));
+    }
+
+    nb::list sb_list;
+    for (const auto& sb : soft_bodies) {
+        nb::dict sbd;
+        sbd["sb_idx"] = sb.sb_idx;
+        sbd["name"] = sb.name;
+        sbd["num_vertices"] = sb.num_vertices;
+        sbd["num_faces"] = sb.num_faces;
+        sbd["faces"] = sb.faces;
+        sb_list.append(std::move(sbd));
+    }
+
+    nb::dict out;
+    out["bodies"] = std::move(b_list);
+    out["joints"] = std::move(j_list);
+    out["soft_bodies"] = std::move(sb_list);
+    return out;
+}
+
 NB_MODULE(_core, m) {
     m.doc() = "JoltSim C++17 core bindings";
 
@@ -296,6 +363,9 @@ NB_MODULE(_core, m) {
         .def("load_state", [](joltsim::World& w, nb::bytes data) {
             w.load_state(std::string(data.c_str(), data.size()));
         }, nb::arg("data"))
+        .def("get_scene_metadata", [](const joltsim::World& w) {
+            return scene_metadata_to_dict(w.scene_bodies(), w.scene_joints(), w.scene_soft_bodies());
+        })
         .def("raycast_batch", [rayhit_dtype](nb::handle self, ConstFloatArray2D starts, ConstFloatArray2D directions, float max_dist) {
             auto& w = nb::cast<joltsim::World&>(self);
             if (starts.shape(1) != 3 || directions.shape(1) != 3 || starts.shape(0) != directions.shape(0)) {
@@ -409,6 +479,9 @@ NB_MODULE(_core, m) {
             }
             vw.load_state(raw);
         }, nb::arg("states"))
+        .def("get_scene_metadata", [](const joltsim::VecWorld& vw) {
+            return scene_metadata_to_dict(vw.scene_bodies(), vw.scene_joints(), vw.scene_soft_bodies());
+        })
         .def("raycast_batch", [rayhit_dtype](nb::handle self, nb::object starts_obj, nb::object dirs_obj, float max_dist) {
             auto& vw = nb::cast<joltsim::VecWorld&>(self);
             nb::module_ np = nb::module_::import_("numpy");

@@ -171,3 +171,7 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# Node / Studio Web UI
+web/node_modules/
+web/tsconfig.tsbuildinfo

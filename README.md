@@ -64,3 +64,7 @@ q_sol = w.calculate_ik(0, len(model.link_names) - 3, target_pos=[0.45, 0.20, 0.4
 
 - **Stability:** Franka Panda steady-state joint anchor separation is **0.037–0.046 mm** across 0x–20x payloads; Unitree A1 10s stand+trot steady separation is **0.390 mm**.
 - **CUDA PPO (`PandaReach-v0`, 32 envs, RTX 3070 Ti):** **8,594 SPS** end-to-end (`examples/train_ppo.py`).
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for upcoming PyBullet-parity APIs, offscreen headless camera (`joltsim.camera`), ROS 2 bridge, and post-v1 Studio features.

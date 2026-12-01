@@ -1,0 +1,177 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useJoltSocket } from "./hooks/useJoltSocket";
+import { TransportBar } from "./components/TransportBar";
+import { SceneTree } from "./components/SceneTree";
+import { JointControls } from "./components/JointControls";
+import { CameraPreset, Viewport3D } from "./components/Viewport3D";
+import { TelemetryHUD } from "./components/TelemetryHUD";
+
+export function App() {
+  const { connected, metadata, hudState, latestFrameRef, sendCommand } = useJoltSocket();
+  const [selectedBodyIdx, setSelectedBodyIdx] = useState<number | null>(null);
+  const [speed, setSpeed] = useState(1);
+  const [ctrlValues, setCtrlValues] = useState<number[]>([]);
+  const [showContacts, setShowContacts] = useState(true);
+  const [showRays, setShowRays] = useState(true);
+  const [showSoftWireframe, setShowSoftWireframe] = useState(false);
+  const [ikEnabled, setIkEnabled] = useState(false);
+  const [preset, setPreset] = useState<CameraPreset>("persp");
+  const [presetNonce, setPresetNonce] = useState(0);
+  const [recording, setRecording] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    if (metadata) {
+      setCtrlValues(new Array(metadata.nu).fill(0));
+    }
+  }, [metadata]);
+
+  const art0Links = metadata?.bodies.filter((b) => b.art_idx === 0) ?? [];
+  const selectedLink = selectedBodyIdx !== null ? metadata?.bodies[selectedBodyIdx] : undefined;
+  const ikLinkIdx =
+    selectedLink && selectedLink.art_idx === 0
+      ? selectedLink.link_idx
+      : art0Links.length > 0
+        ? art0Links[art0Links.length - 1].link_idx
+        : 0;
+
+  const handleToggleRecord = () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const stream = canvas.captureStream(60);
+    const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
+    chunksRef.current = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+    rec.onstop = () => {
+      const blob = new Blob(chunksRef.current, { type: "video/webm" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `joltsim-studio-${Date.now()}.webm`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+    rec.start();
+    recorderRef.current = rec;
+    setRecording(true);
+  };
+
+  return (
+    <div className="w-screen h-screen flex flex-col bg-slate-950 text-slate-100">
+      <TransportBar
+        title={metadata?.title ?? "JoltSim Studio"}
+        connected={connected}
+        paused={hudState.paused}
+        speed={speed}
+        isVec={metadata?.is_vec ?? false}
+        viewMode={hudState.viewMode}
+        recording={recording}
+        onPlayPause={() => sendCommand({ cmd: hudState.paused ? "play" : "pause" })}
+        onStep={() => sendCommand({ cmd: "step" })}
+        onReset={() => sendCommand({ cmd: "reset" })}
+        onSpeedChange={(s) => {
+          setSpeed(s);
+          sendCommand({ cmd: "set_speed", speed: s });
+        }}
+        onSaveSnapshot={() => sendCommand({ cmd: "save_snapshot" })}
+        onLoadSnapshot={() => sendCommand({ cmd: "load_snapshot" })}
+        onToggleViewMode={() =>
+          sendCommand({
+            cmd: "set_view_mode",
+            mode: hudState.viewMode === "grid" ? "single" : "grid",
+          })
+        }
+        onPreset={(p) => {
+          setPreset(p);
+          setPresetNonce((n) => n + 1);
+        }}
+        onToggleRecord={handleToggleRecord}
+      />
+
+      <div className="flex-1 flex min-h-0">
+        <SceneTree
+          metadata={metadata}
+          selectedBodyIdx={selectedBodyIdx}
+          onSelectBody={setSelectedBodyIdx}
+          latestFrameRef={latestFrameRef}
+        />
+
+        <main className="flex-1 relative min-w-0">
+          <Viewport3D
+            metadata={metadata}
+            latestFrameRef={latestFrameRef}
+            selectedBodyIdx={selectedBodyIdx}
+            onSelectBody={setSelectedBodyIdx}
+            showContacts={showContacts}
+            showRays={showRays}
+            showSoftWireframe={showSoftWireframe}
+            ikEnabled={ikEnabled}
+            ikLinkIdx={ikLinkIdx}
+            onSolveIK={(artIdx, linkIdx, pos) =>
+              sendCommand({ cmd: "solve_ik", art_idx: artIdx, link_idx: linkIdx, pos })
+            }
+            preset={preset}
+            presetNonce={presetNonce}
+            canvasRef={canvasRef}
+          />
+          <TelemetryHUD
+            simTime={hudState.simTime}
+            sps={hudState.sps}
+            maxJointErrorMm={hudState.maxJointErrorMm}
+            numContacts={hudState.numContacts}
+            numRays={hudState.numRays}
+            qpos0={hudState.qpos0}
+            qfrc0={hudState.qfrc0}
+            hasJoints={(metadata?.nu ?? 0) > 0}
+          />
+        </main>
+
+        <JointControls
+          metadata={metadata}
+          ctrlValues={ctrlValues}
+          onCtrlChange={(idx, val) => {
+            setCtrlValues((prev) => {
+              const next = [...prev];
+              next[idx] = val;
+              return next;
+            });
+            sendCommand({ cmd: "set_ctrl", index: idx, value: val });
+          }}
+          onZeroAll={() => {
+            const zeros = new Array(metadata?.nu ?? 0).fill(0);
+            setCtrlValues(zeros);
+            sendCommand({ cmd: "set_ctrl_all", values: zeros });
+          }}
+          ikEnabled={ikEnabled}
+          onToggleIK={() => setIkEnabled((v) => !v)}
+          showContacts={showContacts}
+          onToggleContacts={() => {
+            const next = !showContacts;
+            setShowContacts(next);
+            sendCommand({ cmd: "set_overlays", contacts: next });
+          }}
+          showRays={showRays}
+          onToggleRays={() => {
+            const next = !showRays;
+            setShowRays(next);
+            sendCommand({ cmd: "set_overlays", rays: next });
+          }}
+          showSoftWireframe={showSoftWireframe}
+          onToggleSoftWireframe={() => setShowSoftWireframe((v) => !v)}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default App;

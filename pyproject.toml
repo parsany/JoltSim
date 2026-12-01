@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 rl = ["gymnasium>=1.0", "torch>=2.2"]
+ui = ["websockets>=13.0"]
 
 [tool.scikit-build]
 cmake.build-type = "Release"
