@@ -7,7 +7,8 @@
 namespace joltsim {
 
 VecWorld::VecWorld(uint32_t num_envs, uint32_t num_threads, const SolverConfig& cfg)
-    : num_envs_(std::max(1u, num_envs)) {
+    : num_envs_(std::max(1u, num_envs)),
+      max_contacts_per_env_(cfg.max_contacts) {
     uint32_t hw = std::thread::hardware_concurrency();
     if (hw == 0) {
         hw = 4;
@@ -17,7 +18,14 @@ VecWorld::VecWorld(uint32_t num_envs, uint32_t num_threads, const SolverConfig& 
 
     worlds_.reserve(num_envs_);
     for (uint32_t i = 0; i < num_envs_; ++i) {
-        worlds_.push_back(std::make_unique<World>(cfg, 1));
+        auto w = std::make_unique<World>(cfg, 1);
+        w->set_env_id(i);
+        worlds_.push_back(std::move(w));
+    }
+
+    if (!contacts_.allocate(static_cast<size_t>(num_envs_) * max_contacts_per_env_) ||
+        !contact_counts_.allocate(num_envs_)) {
+        throw std::bad_alloc();
     }
 
     worker_allocators_.reserve(num_threads_);
@@ -100,6 +108,21 @@ void VecWorld::set_articulation_motor_config(uint32_t art_idx, uint32_t joint_id
     }
 }
 
+void VecWorld::set_body_poses(const uint32_t* env_ids,
+                              uint32_t count,
+                              uint32_t body_idx,
+                              const float* pos_2d,
+                              const float* quat_2d) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t env = env_ids[k];
+        if (env >= num_envs_) {
+            continue;
+        }
+        worlds_[env]->set_body_pose(body_idx, pos_2d + k * 3, quat_2d + k * 4);
+        gather_world_state(env);
+    }
+}
+
 void VecWorld::sync_dimensions_and_buffers() {
     const auto& w0 = *worlds_[0];
     nq_ = w0.nq();
@@ -147,11 +170,31 @@ void VecWorld::gather_world_state(uint32_t env_idx) {
     }
 }
 
+void VecWorld::gather_contacts() {
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < num_envs_; ++i) {
+        const uint32_t c = worlds_[i]->contact_count();
+        contact_counts_[i] = c;
+        if (c > 0) {
+            std::memcpy(contacts_.data() + total, worlds_[i]->contacts_data(), c * sizeof(ContactEvent));
+            total += c;
+        }
+    }
+    total_contacts_ = total;
+}
+
 void VecWorld::worker_loop(uint32_t worker_idx) {
     uint64_t seen_gen = 0;
     while (true) {
+        WorkMode mode = WorkMode::Step;
         float dt = 0.0f;
         int substeps = 1;
+        const float* r_starts = nullptr;
+        const float* r_dirs = nullptr;
+        uint32_t r_count = 0;
+        float r_max_dist = 10.0f;
+        bool r_per_env = false;
+
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_work_.wait(lock, [&]() { return stop_workers_ || step_generation_ != seen_gen; });
@@ -159,23 +202,39 @@ void VecWorld::worker_loop(uint32_t worker_idx) {
                 return;
             }
             seen_gen = step_generation_;
+            mode = work_mode_;
             dt = step_dt_;
             substeps = step_substeps_;
+            r_starts = ray_starts_;
+            r_dirs = ray_dirs_;
+            r_count = ray_count_;
+            r_max_dist = ray_max_dist_;
+            r_per_env = ray_per_env_;
         }
 
         uint32_t local_err = 0;
         const uint32_t start = (num_envs_ * worker_idx) / num_threads_;
         const uint32_t end = (num_envs_ * (worker_idx + 1)) / num_threads_;
-        for (uint32_t env = start; env < end; ++env) {
-            if (nu_ > 0) {
-                std::memcpy(
-                    worlds_[env]->ctrl_data(),
-                    ctrl_.data() + static_cast<size_t>(env) * nu_,
-                    nu_ * sizeof(float));
+
+        if (mode == WorkMode::Step) {
+            for (uint32_t env = start; env < end; ++env) {
+                if (nu_ > 0) {
+                    std::memcpy(
+                        worlds_[env]->ctrl_data(),
+                        ctrl_.data() + static_cast<size_t>(env) * nu_,
+                        nu_ * sizeof(float));
+                }
+                local_err |= worlds_[env]->step_with(
+                    dt, substeps, worker_allocators_[worker_idx].get(), worker_job_systems_[worker_idx].get());
+                gather_world_state(env);
             }
-            local_err |= worlds_[env]->step_with(
-                dt, substeps, worker_allocators_[worker_idx].get(), worker_job_systems_[worker_idx].get());
-            gather_world_state(env);
+        } else {
+            for (uint32_t env = start; env < end; ++env) {
+                const float* s_ptr = r_per_env ? (r_starts + static_cast<size_t>(env) * r_count * 3) : r_starts;
+                const float* d_ptr = r_per_env ? (r_dirs + static_cast<size_t>(env) * r_count * 3) : r_dirs;
+                RayHit* out_ptr = ray_hits_.data() + static_cast<size_t>(env) * r_count;
+                worlds_[env]->raycast_batch_into(s_ptr, d_ptr, r_count, r_max_dist, out_ptr);
+            }
         }
 
         {
@@ -189,8 +248,8 @@ void VecWorld::worker_loop(uint32_t worker_idx) {
 }
 
 uint32_t VecWorld::step(float dt, int substeps) {
+    uint32_t err = 0;
     if (num_threads_ <= 1) {
-        uint32_t err = 0;
         for (uint32_t env = 0; env < num_envs_; ++env) {
             if (nu_ > 0) {
                 std::memcpy(
@@ -202,22 +261,107 @@ uint32_t VecWorld::step(float dt, int substeps) {
                 dt, substeps, worker_allocators_[0].get(), worker_job_systems_[0].get());
             gather_world_state(env);
         }
-        return err;
+    } else {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            work_mode_ = WorkMode::Step;
+            step_dt_ = dt;
+            step_substeps_ = substeps;
+            step_error_mask_ = 0;
+            active_workers_ = num_threads_;
+            ++step_generation_;
+        }
+        cv_work_.notify_all();
+
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_done_.wait(lock, [&]() { return active_workers_ == 0; });
+        err = step_error_mask_;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        step_dt_ = dt;
-        step_substeps_ = substeps;
-        step_error_mask_ = 0;
-        active_workers_ = num_threads_;
-        ++step_generation_;
-    }
-    cv_work_.notify_all();
+    gather_contacts();
+    return err;
+}
 
-    std::unique_lock<std::mutex> lock(mutex_);
-    cv_done_.wait(lock, [&]() { return active_workers_ == 0; });
-    return step_error_mask_;
+RayHit* VecWorld::raycast_batch(const float* starts,
+                                const float* directions,
+                                uint32_t num_rays,
+                                float max_dist,
+                                bool per_env_rays) {
+    const size_t total_hits = static_cast<size_t>(num_envs_) * num_rays;
+    if (total_hits > ray_hits_.size()) {
+        if (!ray_hits_.allocate(total_hits)) {
+            throw std::bad_alloc();
+        }
+    }
+    if (num_rays == 0) {
+        return ray_hits_.data();
+    }
+
+    if (num_threads_ <= 1) {
+        for (uint32_t env = 0; env < num_envs_; ++env) {
+            const float* s_ptr = per_env_rays ? (starts + static_cast<size_t>(env) * num_rays * 3) : starts;
+            const float* d_ptr = per_env_rays ? (directions + static_cast<size_t>(env) * num_rays * 3) : directions;
+            worlds_[env]->raycast_batch_into(
+                s_ptr, d_ptr, num_rays, max_dist, ray_hits_.data() + static_cast<size_t>(env) * num_rays);
+        }
+    } else {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            work_mode_ = WorkMode::Raycast;
+            ray_starts_ = starts;
+            ray_dirs_ = directions;
+            ray_count_ = num_rays;
+            ray_max_dist_ = max_dist;
+            ray_per_env_ = per_env_rays;
+            step_error_mask_ = 0;
+            active_workers_ = num_threads_;
+            ++step_generation_;
+        }
+        cv_work_.notify_all();
+
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_done_.wait(lock, [&]() { return active_workers_ == 0; });
+    }
+    return ray_hits_.data();
+}
+
+std::vector<float> VecWorld::calculate_ik(uint32_t env_idx,
+                                          uint32_t art_idx,
+                                          uint32_t link_idx,
+                                          const float target_pos[3],
+                                          const float* target_quat_xyzw,
+                                          const float* q_init,
+                                          int max_iters,
+                                          float tol,
+                                          float damping) const {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    return worlds_[env_idx]->calculate_ik(
+        art_idx, link_idx, target_pos, target_quat_xyzw, q_init, max_iters, tol, damping);
+}
+
+std::vector<std::string> VecWorld::save_state() const {
+    std::vector<std::string> out;
+    out.reserve(num_envs_);
+    for (uint32_t i = 0; i < num_envs_; ++i) {
+        out.push_back(worlds_[i]->save_state());
+    }
+    return out;
+}
+
+void VecWorld::load_state(const std::vector<std::string>& states) {
+    if (states.size() != num_envs_) {
+        throw std::invalid_argument("states length must match num_envs");
+    }
+    for (uint32_t i = 0; i < num_envs_; ++i) {
+        worlds_[i]->load_state(states[i]);
+        if (nu_ > 0) {
+            std::memcpy(ctrl_.data() + static_cast<size_t>(i) * nu_, worlds_[i]->ctrl_data(), nu_ * sizeof(float));
+        }
+        gather_world_state(i);
+    }
+    gather_contacts();
 }
 
 void VecWorld::reset_all() {
@@ -227,6 +371,7 @@ void VecWorld::reset_all() {
         worlds_[i]->reset();
         gather_world_state(i);
     }
+    gather_contacts();
 }
 
 void VecWorld::reset_envs(const uint32_t* env_ids, uint32_t count) {
@@ -242,6 +387,7 @@ void VecWorld::reset_envs(const uint32_t* env_ids, uint32_t count) {
         worlds_[env]->reset();
         gather_world_state(env);
     }
+    gather_contacts();
 }
 
 } // namespace joltsim

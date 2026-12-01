@@ -1,4 +1,6 @@
 from joltsim._core import (
+    CONTACT_DTYPE,
+    RAY_HIT_DTYPE,
     ArticulationDesc,
     BodyDesc,
     JointDesc,
@@ -11,9 +13,12 @@ from joltsim._core import (
     VecWorld,
     World,
 )
+from joltsim.torch_bridge import to_torch
 from joltsim.urdf import UrdfModel, load_urdf
 
 __all__ = [
+    "CONTACT_DTYPE",
+    "RAY_HIT_DTYPE",
     "ArticulationDesc",
     "BodyDesc",
     "JointDesc",
@@ -27,4 +32,5 @@ __all__ = [
     "VecWorld",
     "World",
     "load_urdf",
+    "to_torch",
 ]

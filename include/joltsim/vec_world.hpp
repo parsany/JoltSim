@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -22,7 +23,7 @@ public:
     VecWorld(const VecWorld&) = delete;
     VecWorld& operator=(const VecWorld&) = delete;
 
-    void add_ground_plane(float y = 0.0f, float friction = 0.8f, float restitution = 0.0f);
+    void add_ground_plane(float z = 0.0f, float friction = 0.8f, float restitution = 0.0f);
     uint32_t add_body(const BodyDesc& desc);
     uint32_t add_articulation(const ArticulationDesc& desc);
 
@@ -37,6 +38,35 @@ public:
     void reset_envs(const uint32_t* env_ids, uint32_t count);
 
     void set_articulation_motor_config(uint32_t art_idx, uint32_t joint_idx, const MotorConfig& motor);
+    void set_body_poses(const uint32_t* env_ids,
+                        uint32_t count,
+                        uint32_t body_idx,
+                        const float* pos_2d,
+                        const float* quat_2d);
+
+    // Phase 2: Batched contacts, multi-threaded raycasts, IK, and state snapshots
+    uint32_t total_contact_count() const { return total_contacts_; }
+    const ContactEvent* contacts_data() const { return contacts_.data(); }
+    const uint32_t* contact_counts_data() const { return contact_counts_.data(); }
+
+    RayHit* raycast_batch(const float* starts,
+                          const float* directions,
+                          uint32_t num_rays,
+                          float max_dist,
+                          bool per_env_rays);
+
+    std::vector<float> calculate_ik(uint32_t env_idx,
+                                    uint32_t art_idx,
+                                    uint32_t link_idx,
+                                    const float target_pos[3],
+                                    const float* target_quat_xyzw = nullptr,
+                                    const float* q_init = nullptr,
+                                    int max_iters = 64,
+                                    float tol = 1e-4f,
+                                    float damping = 0.05f) const;
+
+    std::vector<std::string> save_state() const;
+    void load_state(const std::vector<std::string>& states);
 
     uint32_t num_envs() const { return num_envs_; }
     uint32_t num_threads() const { return num_threads_; }
@@ -58,8 +88,11 @@ public:
     float* body_angvel_data() { return body_angvel_.data(); }
 
 private:
+    enum class WorkMode : uint8_t { Step, Raycast };
+
     void sync_dimensions_and_buffers();
     void gather_world_state(uint32_t env_idx);
+    void gather_contacts();
     void worker_loop(uint32_t worker_idx);
 
     uint32_t num_envs_ = 1;
@@ -69,6 +102,8 @@ private:
     uint32_t nu_ = 0;
     uint32_t nj_ = 0;
     uint32_t nb_ = 0;
+    uint32_t max_contacts_per_env_ = 1024;
+    uint32_t total_contacts_ = 0;
 
     std::vector<std::unique_ptr<World>> worlds_;
 
@@ -81,11 +116,19 @@ private:
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
     bool stop_workers_ = false;
+    WorkMode work_mode_ = WorkMode::Step;
     uint64_t step_generation_ = 0;
     uint32_t active_workers_ = 0;
     float step_dt_ = 1.0f / 60.0f;
     int step_substeps_ = 1;
     uint32_t step_error_mask_ = 0;
+
+    // Raycast task parameters
+    const float* ray_starts_ = nullptr;
+    const float* ray_dirs_ = nullptr;
+    uint32_t ray_count_ = 0;
+    float ray_max_dist_ = 10.0f;
+    bool ray_per_env_ = false;
 
     AlignedBuffer<float, 64> qpos_;
     AlignedBuffer<float, 64> qvel_;
@@ -96,6 +139,10 @@ private:
     AlignedBuffer<float, 64> body_quat_;
     AlignedBuffer<float, 64> body_linvel_;
     AlignedBuffer<float, 64> body_angvel_;
+
+    AlignedBuffer<ContactEvent, 64> contacts_;
+    AlignedBuffer<uint32_t, 64> contact_counts_;
+    AlignedBuffer<RayHit, 32> ray_hits_;
 };
 
 } // namespace joltsim

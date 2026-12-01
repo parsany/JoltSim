@@ -19,7 +19,31 @@ struct SolverConfig {
     uint32_t max_bodies = 1024;
     uint32_t max_body_pairs = 8192;
     uint32_t max_contact_constraints = 4096;
+    uint32_t max_contacts = 1024;
 };
+
+struct alignas(64) ContactEvent {
+    uint32_t env_id = 0;
+    uint32_t body1 = 0;
+    uint32_t body2 = 0;
+    uint32_t flags = 0;       // bit 0: persisted, bit 1: sensor
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+    float impulse = 0.0f;
+    float penetration = 0.0f;
+    uint32_t _pad[4] = {0, 0, 0, 0};
+};
+static_assert(sizeof(ContactEvent) == 64, "ContactEvent must be 64 bytes");
+static_assert(alignof(ContactEvent) == 64, "ContactEvent must be 64-byte aligned");
+
+struct alignas(32) RayHit {
+    int32_t body_idx = -1;
+    float fraction = 1.0f;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+};
+static_assert(sizeof(RayHit) == 32, "RayHit must be 32 bytes");
+static_assert(alignof(RayHit) == 32, "RayHit must be 32-byte aligned");
 
 enum class ShapeType : uint8_t {
     Box = 0,

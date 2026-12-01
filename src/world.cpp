@@ -1,4 +1,5 @@
 #include "joltsim/world.hpp"
+#include "joltsim/ik.hpp"
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -223,9 +224,26 @@ World::World(const SolverConfig& cfg, uint32_t num_threads) : config_(cfg) {
 
     apply_solver_settings();
     physics_system_->SetGravity(JPH::Vec3(0.0f, 0.0f, -9.81f)); // Robotics Z-up default
+
+    if (!contacts_.allocate(cfg.max_contacts)) {
+        throw std::bad_alloc();
+    }
+    step_listener_ = std::make_unique<WorldStepListener>(&contact_count_);
+    contact_listener_ = std::make_unique<WorldContactListener>(0, &contacts_, &contact_count_, cfg.max_contacts);
+    physics_system_->AddStepListener(step_listener_.get());
+    physics_system_->SetContactListener(contact_listener_.get());
 }
 
-World::~World() = default;
+World::~World() {
+    if (physics_system_) {
+        if (contact_listener_) {
+            physics_system_->SetContactListener(nullptr);
+        }
+        if (step_listener_) {
+            physics_system_->RemoveStepListener(step_listener_.get());
+        }
+    }
+}
 
 void World::apply_solver_settings() {
     JPH::PhysicsSettings ps = physics_system_->GetPhysicsSettings();
@@ -297,6 +315,7 @@ uint32_t World::add_body(const BodyDesc& desc) {
     bcs.mLinearDamping = desc.linear_damping;
     bcs.mAngularDamping = desc.angular_damping;
     bcs.mAllowSleeping = config_.allow_sleeping;
+    bcs.mUserData = static_cast<uint64_t>(body_ids_.size());
 
     if (!desc.is_static) {
         if (desc.has_explicit_inertia) {
@@ -393,6 +412,7 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
         bcs.mLinearDamping = link_desc.linear_damping;
         bcs.mAngularDamping = link_desc.angular_damping;
         bcs.mAllowSleeping = config_.allow_sleeping;
+        bcs.mUserData = static_cast<uint64_t>(body_ids_.size());
 
         if (!link_desc.is_static) {
             if (link_desc.has_explicit_inertia) {
@@ -684,6 +704,7 @@ void World::reset() {
     }
     ctrl_.zero();
     qfrc_.zero();
+    contact_count_.store(0, std::memory_order_relaxed);
     sync_buffers(last_substep_dt_);
 }
 
@@ -741,6 +762,166 @@ void World::set_articulation_state(uint32_t art_idx, const float* qpos_in, const
             JPH::Vec3(qvel_in[0], qvel_in[1], qvel_in[2]),
             JPH::Vec3(qvel_in[3], qvel_in[4], qvel_in[5]));
     }
+    sync_buffers(last_substep_dt_);
+}
+
+void World::set_body_pose(uint32_t body_idx, const float pos[3], const float quat[4]) {
+    if (body_idx >= body_ids_.size()) {
+        throw std::out_of_range("body_idx out of range");
+    }
+    JPH::BodyInterface& bi = physics_system_->GetBodyInterfaceNoLock();
+    const JPH::BodyID bid = body_ids_[body_idx];
+    const bool is_static = (bi.GetMotionType(bid) == JPH::EMotionType::Static);
+    bi.SetPositionAndRotation(
+        bid,
+        JPH::RVec3(pos[0], pos[1], pos[2]),
+        to_jph_quat(quat),
+        is_static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    if (!is_static) {
+        bi.SetLinearAndAngularVelocity(bid, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    }
+    sync_buffers(last_substep_dt_);
+}
+
+void World::set_env_id(uint32_t env_id) {
+    if (contact_listener_) {
+        contact_listener_->set_env_id(env_id);
+    }
+}
+
+uint32_t World::contact_count() const {
+    const uint32_t c = contact_count_.load(std::memory_order_relaxed);
+    return std::min(c, config_.max_contacts);
+}
+
+void World::raycast_batch_into(const float* starts,
+                               const float* directions,
+                               uint32_t num_rays,
+                               float max_dist,
+                               RayHit* out_hits) const {
+    cast_ray_batch(*physics_system_, starts, directions, num_rays, max_dist, out_hits);
+}
+
+RayHit* World::raycast_batch(const float* starts,
+                             const float* directions,
+                             uint32_t num_rays,
+                             float max_dist) {
+    if (num_rays > ray_hits_.size()) {
+        if (!ray_hits_.allocate(num_rays)) {
+            throw std::bad_alloc();
+        }
+    }
+    last_ray_count_ = num_rays;
+    if (num_rays > 0) {
+        cast_ray_batch(*physics_system_, starts, directions, num_rays, max_dist, ray_hits_.data());
+    }
+    return ray_hits_.data();
+}
+
+std::vector<float> World::calculate_ik(uint32_t art_idx,
+                                       uint32_t link_idx,
+                                       const float target_pos[3],
+                                       const float* target_quat_xyzw,
+                                       const float* q_init,
+                                       int max_iters,
+                                       float tol,
+                                       float damping) const {
+    if (art_idx >= articulations_.size()) {
+        throw std::out_of_range("art_idx out of range");
+    }
+    return solve_dls_ik(
+        *physics_system_,
+        articulations_[art_idx],
+        link_idx,
+        target_pos,
+        target_quat_xyzw,
+        q_init,
+        qpos_.data(),
+        max_iters,
+        tol,
+        damping);
+}
+
+std::string World::save_state() const {
+    JPH::StateRecorderImpl rec;
+    physics_system_->SaveState(rec);
+    const std::string jolt_bytes = rec.GetData();
+
+    std::string out;
+    const uint32_t magic = 0x4A534D31; // 'JSM1'
+    const uint32_t jolt_len = static_cast<uint32_t>(jolt_bytes.size());
+    const uint32_t ctrl_len = total_nu_;
+    const uint32_t art_count = static_cast<uint32_t>(articulations_.size());
+
+    auto append_raw = [&out](const void* ptr, size_t n) {
+        out.append(reinterpret_cast<const char*>(ptr), n);
+    };
+    append_raw(&magic, sizeof(magic));
+    append_raw(&jolt_len, sizeof(jolt_len));
+    append_raw(&ctrl_len, sizeof(ctrl_len));
+    append_raw(&art_count, sizeof(art_count));
+    out.append(jolt_bytes);
+    if (ctrl_len > 0) {
+        append_raw(ctrl_.data(), ctrl_len * sizeof(float));
+    }
+    for (const auto& art : articulations_) {
+        const uint32_t nj = static_cast<uint32_t>(art.joints.size());
+        append_raw(&nj, sizeof(nj));
+        for (const auto& j : art.joints) {
+            append_raw(&j.last_raw_angle, sizeof(float));
+            append_raw(&j.unwrapped_angle, sizeof(float));
+        }
+    }
+    return out;
+}
+
+void World::load_state(const std::string& data) {
+    size_t offset = 0;
+    auto read_raw = [&data, &offset](void* dst, size_t n) {
+        if (offset + n > data.size()) {
+            throw std::runtime_error("Corrupt state snapshot (truncated)");
+        }
+        std::memcpy(dst, data.data() + offset, n);
+        offset += n;
+    };
+
+    uint32_t magic = 0, jolt_len = 0, ctrl_len = 0, art_count = 0;
+    read_raw(&magic, sizeof(magic));
+    if (magic != 0x4A534D31) {
+        throw std::runtime_error("Invalid state snapshot magic");
+    }
+    read_raw(&jolt_len, sizeof(jolt_len));
+    read_raw(&ctrl_len, sizeof(ctrl_len));
+    read_raw(&art_count, sizeof(art_count));
+
+    if (offset + jolt_len > data.size() || ctrl_len != total_nu_ || art_count != articulations_.size()) {
+        throw std::runtime_error("State snapshot dimensions do not match World");
+    }
+
+    JPH::StateRecorderImpl rec;
+    rec.WriteBytes(data.data() + offset, jolt_len);
+    offset += jolt_len;
+    rec.Rewind();
+    if (!physics_system_->RestoreState(rec)) {
+        throw std::runtime_error("Jolt RestoreState failed");
+    }
+
+    if (ctrl_len > 0) {
+        read_raw(ctrl_.data(), ctrl_len * sizeof(float));
+    }
+    for (auto& art : articulations_) {
+        uint32_t nj = 0;
+        read_raw(&nj, sizeof(nj));
+        if (nj != art.joints.size()) {
+            throw std::runtime_error("Articulation joint count mismatch in snapshot");
+        }
+        for (auto& j : art.joints) {
+            read_raw(&j.last_raw_angle, sizeof(float));
+            read_raw(&j.unwrapped_angle, sizeof(float));
+        }
+    }
+
+    contact_count_.store(0, std::memory_order_relaxed);
     sync_buffers(last_substep_dt_);
 }
 

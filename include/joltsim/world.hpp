@@ -3,6 +3,7 @@
 #include "joltsim/aligned_buffer.hpp"
 #include "joltsim/articulation.hpp"
 #include "joltsim/jolt_context.hpp"
+#include "joltsim/sensors.hpp"
 #include "joltsim/types.hpp"
 
 #include <Jolt/Jolt.h>
@@ -12,8 +13,10 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace joltsim {
@@ -50,6 +53,33 @@ public:
 
     void set_articulation_motor_config(uint32_t art_idx, uint32_t joint_idx, const MotorConfig& motor);
     void set_articulation_state(uint32_t art_idx, const float* qpos_in, const float* qvel_in);
+    void set_body_pose(uint32_t body_idx, const float pos[3], const float quat[4]);
+
+    void set_env_id(uint32_t env_id);
+
+    // Phase 2: Sensors, IK, and State Serialization
+    uint32_t contact_count() const;
+    const ContactEvent* contacts_data() const { return contacts_.data(); }
+
+    void raycast_batch_into(const float* starts,
+                            const float* directions,
+                            uint32_t num_rays,
+                            float max_dist,
+                            RayHit* out_hits) const;
+    RayHit* raycast_batch(const float* starts, const float* directions, uint32_t num_rays, float max_dist);
+    uint32_t ray_hit_count() const { return last_ray_count_; }
+
+    std::vector<float> calculate_ik(uint32_t art_idx,
+                                    uint32_t link_idx,
+                                    const float target_pos[3],
+                                    const float* target_quat_xyzw = nullptr,
+                                    const float* q_init = nullptr,
+                                    int max_iters = 64,
+                                    float tol = 1e-4f,
+                                    float damping = 0.05f) const;
+
+    std::string save_state() const;
+    void load_state(const std::string& data);
 
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
     uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
@@ -120,6 +150,14 @@ private:
     AlignedBuffer<float, 64> body_quat_;
     AlignedBuffer<float, 64> body_linvel_;
     AlignedBuffer<float, 64> body_angvel_;
+
+    AlignedBuffer<ContactEvent, 64> contacts_;
+    std::atomic<uint32_t> contact_count_{0};
+    std::unique_ptr<WorldStepListener> step_listener_;
+    std::unique_ptr<WorldContactListener> contact_listener_;
+
+    AlignedBuffer<RayHit, 32> ray_hits_;
+    uint32_t last_ray_count_ = 0;
 };
 
 } // namespace joltsim

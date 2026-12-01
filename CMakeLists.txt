@@ -49,6 +49,8 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(_core
   src/jolt_context.cpp
   src/articulation.cpp
+  src/sensors.cpp
+  src/ik.cpp
   src/world.cpp
   src/vec_world.cpp
   src/python/module.cpp

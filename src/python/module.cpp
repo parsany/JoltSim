@@ -5,11 +5,13 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
 #include <array>
+#include <stdexcept>
 
 namespace nb = nanobind;
 
@@ -18,7 +20,12 @@ namespace {
 using FloatArray1D = nb::ndarray<nb::numpy, float, nb::ndim<1>, nb::c_contig>;
 using FloatArray2D = nb::ndarray<nb::numpy, float, nb::ndim<2>, nb::c_contig>;
 using FloatArray3D = nb::ndarray<nb::numpy, float, nb::ndim<3>, nb::c_contig>;
+using ConstFloatArray1D = nb::ndarray<nb::numpy, const float, nb::ndim<1>, nb::c_contig>;
+using ConstFloatArray2D = nb::ndarray<nb::numpy, const float, nb::ndim<2>, nb::c_contig>;
 using UIntArray1D = nb::ndarray<nb::numpy, const uint32_t, nb::ndim<1>, nb::c_contig>;
+using UIntOutArray1D = nb::ndarray<nb::numpy, uint32_t, nb::ndim<1>, nb::c_contig>;
+using ByteArray1D = nb::ndarray<nb::numpy, uint8_t, nb::ndim<1>, nb::c_contig>;
+using ByteArray2D = nb::ndarray<nb::numpy, uint8_t, nb::ndim<2>, nb::c_contig>;
 
 std::array<float, 3> vec3_to_arr(const float v[3]) { return {v[0], v[1], v[2]}; }
 void arr_to_vec3(const std::array<float, 3>& a, float v[3]) { v[0] = a[0]; v[1] = a[1]; v[2] = a[2]; }
@@ -33,10 +40,81 @@ void arr_to_mat3(const std::array<float, 9>& a, float m[9]) {
     for (int i = 0; i < 9; ++i) m[i] = a[i];
 }
 
+nb::object get_contact_dtype() {
+    nb::module_ np = nb::module_::import_("numpy");
+    nb::dict d;
+    d["names"] = nb::make_tuple(
+        "env_id", "body1", "body2", "flags",
+        "px", "py", "pz", "nx", "ny", "nz",
+        "impulse", "penetration");
+    d["formats"] = nb::make_tuple(
+        "u4", "u4", "u4", "u4",
+        "f4", "f4", "f4", "f4", "f4", "f4",
+        "f4", "f4");
+    d["offsets"] = nb::make_tuple(
+        offsetof(joltsim::ContactEvent, env_id),
+        offsetof(joltsim::ContactEvent, body1),
+        offsetof(joltsim::ContactEvent, body2),
+        offsetof(joltsim::ContactEvent, flags),
+        offsetof(joltsim::ContactEvent, px),
+        offsetof(joltsim::ContactEvent, py),
+        offsetof(joltsim::ContactEvent, pz),
+        offsetof(joltsim::ContactEvent, nx),
+        offsetof(joltsim::ContactEvent, ny),
+        offsetof(joltsim::ContactEvent, nz),
+        offsetof(joltsim::ContactEvent, impulse),
+        offsetof(joltsim::ContactEvent, penetration));
+    d["itemsize"] = sizeof(joltsim::ContactEvent);
+    return np.attr("dtype")(d);
+}
+
+nb::object get_rayhit_dtype() {
+    nb::module_ np = nb::module_::import_("numpy");
+    nb::dict d;
+    d["names"] = nb::make_tuple("body_idx", "fraction", "px", "py", "pz", "nx", "ny", "nz");
+    d["formats"] = nb::make_tuple("i4", "f4", "f4", "f4", "f4", "f4", "f4", "f4");
+    d["offsets"] = nb::make_tuple(
+        offsetof(joltsim::RayHit, body_idx),
+        offsetof(joltsim::RayHit, fraction),
+        offsetof(joltsim::RayHit, px),
+        offsetof(joltsim::RayHit, py),
+        offsetof(joltsim::RayHit, pz),
+        offsetof(joltsim::RayHit, nx),
+        offsetof(joltsim::RayHit, ny),
+        offsetof(joltsim::RayHit, nz));
+    d["itemsize"] = sizeof(joltsim::RayHit);
+    return np.attr("dtype")(d);
+}
+
+nb::object make_contact_view(nb::handle owner, nb::handle contact_dtype, const joltsim::ContactEvent* ptr, size_t count) {
+    auto u8 = ByteArray1D(const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)), {count * sizeof(joltsim::ContactEvent)});
+    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
+    return py_u8.attr("view")(contact_dtype).attr("reshape")(nb::make_tuple(count));
+}
+
+nb::object make_rayhit_view_1d(nb::handle owner, nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t count) {
+    auto u8 = ByteArray1D(const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)), {count * sizeof(joltsim::RayHit)});
+    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
+    return py_u8.attr("view")(rayhit_dtype).attr("reshape")(nb::make_tuple(count));
+}
+
+nb::object make_rayhit_view_2d(nb::handle owner, nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t n_envs, size_t n_rays) {
+    auto u8 = ByteArray1D(
+        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)),
+        {n_envs * n_rays * sizeof(joltsim::RayHit)});
+    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
+    return py_u8.attr("view")(rayhit_dtype).attr("reshape")(nb::make_tuple(n_envs, n_rays));
+}
+
 } // namespace
 
 NB_MODULE(_core, m) {
     m.doc() = "JoltSim C++17 core bindings";
+
+    nb::object contact_dtype = get_contact_dtype();
+    nb::object rayhit_dtype = get_rayhit_dtype();
+    m.attr("CONTACT_DTYPE") = contact_dtype;
+    m.attr("RAY_HIT_DTYPE") = rayhit_dtype;
 
     nb::enum_<joltsim::ShapeType>(m, "ShapeType")
         .value("Box", joltsim::ShapeType::Box)
@@ -69,7 +147,8 @@ NB_MODULE(_core, m) {
         .def_rw("constraint_warm_start", &joltsim::SolverConfig::constraint_warm_start)
         .def_rw("max_bodies", &joltsim::SolverConfig::max_bodies)
         .def_rw("max_body_pairs", &joltsim::SolverConfig::max_body_pairs)
-        .def_rw("max_contact_constraints", &joltsim::SolverConfig::max_contact_constraints);
+        .def_rw("max_contact_constraints", &joltsim::SolverConfig::max_contact_constraints)
+        .def_rw("max_contacts", &joltsim::SolverConfig::max_contacts);
 
     nb::class_<joltsim::MotorConfig>(m, "MotorConfig")
         .def(nb::init<>())
@@ -165,6 +244,51 @@ NB_MODULE(_core, m) {
         .def("reset", &joltsim::World::reset)
         .def("set_articulation_motor_config", &joltsim::World::set_articulation_motor_config,
              nb::arg("art_idx"), nb::arg("joint_idx"), nb::arg("motor"))
+        .def("set_body_pose", [](joltsim::World& w, uint32_t body_idx, std::array<float, 3> pos, std::array<float, 4> quat) {
+            w.set_body_pose(body_idx, pos.data(), quat.data());
+        }, nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat") = std::array<float, 4>{0, 0, 0, 1})
+        .def("save_state", [](const joltsim::World& w) {
+            std::string s = w.save_state();
+            return nb::bytes(s.data(), s.size());
+        })
+        .def("load_state", [](joltsim::World& w, nb::bytes data) {
+            w.load_state(std::string(data.c_str(), data.size()));
+        }, nb::arg("data"))
+        .def("raycast_batch", [rayhit_dtype](nb::handle self, ConstFloatArray2D starts, ConstFloatArray2D directions, float max_dist) {
+            auto& w = nb::cast<joltsim::World&>(self);
+            if (starts.shape(1) != 3 || directions.shape(1) != 3 || starts.shape(0) != directions.shape(0)) {
+                throw std::invalid_argument("starts and directions must have shape (M, 3)");
+            }
+            const uint32_t m_rays = static_cast<uint32_t>(starts.shape(0));
+            const joltsim::RayHit* ptr = nullptr;
+            {
+                nb::gil_scoped_release release;
+                ptr = w.raycast_batch(starts.data(), directions.data(), m_rays, max_dist);
+            }
+            return make_rayhit_view_1d(self, rayhit_dtype, ptr, m_rays);
+        }, nb::arg("starts"), nb::arg("directions"), nb::arg("max_dist") = 10.0f)
+        .def("calculate_ik", [](const joltsim::World& w,
+                                uint32_t art_idx,
+                                uint32_t link_idx,
+                                std::array<float, 3> target_pos,
+                                std::optional<std::array<float, 4>> target_quat,
+                                std::optional<ConstFloatArray1D> q_init,
+                                int max_iters,
+                                float tol,
+                                float damping) {
+            const float* tq_ptr = target_quat ? target_quat->data() : nullptr;
+            const float* qi_ptr = q_init ? q_init->data() : nullptr;
+            std::vector<float> res = w.calculate_ik(
+                art_idx, link_idx, target_pos.data(), tq_ptr, qi_ptr, max_iters, tol, damping);
+            return res;
+        }, nb::arg("art_idx"), nb::arg("link_idx"), nb::arg("target_pos"),
+           nb::arg("target_quat") = nb::none(), nb::arg("q_init") = nb::none(),
+           nb::arg("max_iters") = 64, nb::arg("tol") = 1e-4f, nb::arg("damping") = 0.05f)
+        .def_prop_ro("contact_count", &joltsim::World::contact_count)
+        .def_prop_ro("contacts", [contact_dtype](nb::handle self) {
+            const auto& w = nb::cast<const joltsim::World&>(self);
+            return make_contact_view(self, contact_dtype, w.contacts_data(), w.contact_count());
+        })
         .def_prop_ro("num_bodies", &joltsim::World::num_bodies)
         .def_prop_ro("num_articulations", &joltsim::World::num_articulations)
         .def_prop_ro("nq", &joltsim::World::nq)
@@ -217,6 +341,91 @@ NB_MODULE(_core, m) {
         }, nb::arg("env_ids"))
         .def("set_articulation_motor_config", &joltsim::VecWorld::set_articulation_motor_config,
              nb::arg("art_idx"), nb::arg("joint_idx"), nb::arg("motor"))
+        .def("set_body_poses", [](joltsim::VecWorld& vw, UIntArray1D env_ids, uint32_t body_idx,
+                                  ConstFloatArray2D pos_2d, ConstFloatArray2D quat_2d) {
+            const uint32_t cnt = static_cast<uint32_t>(env_ids.shape(0));
+            if (pos_2d.shape(0) != cnt || pos_2d.shape(1) != 3 ||
+                quat_2d.shape(0) != cnt || quat_2d.shape(1) != 4) {
+                throw std::invalid_argument("pos_2d must be (K, 3) and quat_2d must be (K, 4)");
+            }
+            vw.set_body_poses(env_ids.data(), cnt, body_idx, pos_2d.data(), quat_2d.data());
+        }, nb::arg("env_ids"), nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat"))
+        .def("save_state", [](const joltsim::VecWorld& vw) {
+            std::vector<std::string> raw = vw.save_state();
+            nb::list out;
+            for (const auto& s : raw) {
+                out.append(nb::bytes(s.data(), s.size()));
+            }
+            return out;
+        })
+        .def("load_state", [](joltsim::VecWorld& vw, nb::list states) {
+            std::vector<std::string> raw;
+            raw.reserve(states.size());
+            for (nb::handle item : states) {
+                nb::bytes b = nb::cast<nb::bytes>(item);
+                raw.emplace_back(b.c_str(), b.size());
+            }
+            vw.load_state(raw);
+        }, nb::arg("states"))
+        .def("raycast_batch", [rayhit_dtype](nb::handle self, nb::object starts_obj, nb::object dirs_obj, float max_dist) {
+            auto& vw = nb::cast<joltsim::VecWorld&>(self);
+            nb::module_ np = nb::module_::import_("numpy");
+            nb::object s_np = np.attr("ascontiguousarray")(starts_obj, np.attr("float32"));
+            nb::object d_np = np.attr("ascontiguousarray")(dirs_obj, np.attr("float32"));
+            int ndim = nb::cast<int>(s_np.attr("ndim"));
+            const joltsim::RayHit* ptr = nullptr;
+            uint32_t m_rays = 0;
+
+            if (ndim == 2) {
+                auto starts = nb::cast<ConstFloatArray2D>(s_np);
+                auto dirs = nb::cast<ConstFloatArray2D>(d_np);
+                if (starts.shape(1) != 3 || dirs.shape(1) != 3 || starts.shape(0) != dirs.shape(0)) {
+                    throw std::invalid_argument("starts and directions must have shape (M, 3)");
+                }
+                m_rays = static_cast<uint32_t>(starts.shape(0));
+                nb::gil_scoped_release release;
+                ptr = vw.raycast_batch(starts.data(), dirs.data(), m_rays, max_dist, false);
+            } else if (ndim == 3) {
+                auto starts = nb::cast<nb::ndarray<nb::numpy, const float, nb::ndim<3>, nb::c_contig>>(s_np);
+                auto dirs = nb::cast<nb::ndarray<nb::numpy, const float, nb::ndim<3>, nb::c_contig>>(d_np);
+                if (starts.shape(0) != vw.num_envs() || starts.shape(2) != 3 ||
+                    dirs.shape(0) != vw.num_envs() || dirs.shape(2) != 3 ||
+                    starts.shape(1) != dirs.shape(1)) {
+                    throw std::invalid_argument("3D starts/directions must have shape (N, M, 3)");
+                }
+                m_rays = static_cast<uint32_t>(starts.shape(1));
+                nb::gil_scoped_release release;
+                ptr = vw.raycast_batch(starts.data(), dirs.data(), m_rays, max_dist, true);
+            } else {
+                throw std::invalid_argument("starts and directions must be 2D (M, 3) or 3D (N, M, 3)");
+            }
+            return make_rayhit_view_2d(self, rayhit_dtype, ptr, vw.num_envs(), m_rays);
+        }, nb::arg("starts"), nb::arg("directions"), nb::arg("max_dist") = 10.0f)
+        .def("calculate_ik", [](const joltsim::VecWorld& vw,
+                                uint32_t env_idx,
+                                uint32_t art_idx,
+                                uint32_t link_idx,
+                                std::array<float, 3> target_pos,
+                                std::optional<std::array<float, 4>> target_quat,
+                                std::optional<ConstFloatArray1D> q_init,
+                                int max_iters,
+                                float tol,
+                                float damping) {
+            const float* tq_ptr = target_quat ? target_quat->data() : nullptr;
+            const float* qi_ptr = q_init ? q_init->data() : nullptr;
+            return vw.calculate_ik(
+                env_idx, art_idx, link_idx, target_pos.data(), tq_ptr, qi_ptr, max_iters, tol, damping);
+        }, nb::arg("env_idx"), nb::arg("art_idx"), nb::arg("link_idx"), nb::arg("target_pos"),
+           nb::arg("target_quat") = nb::none(), nb::arg("q_init") = nb::none(),
+           nb::arg("max_iters") = 64, nb::arg("tol") = 1e-4f, nb::arg("damping") = 0.05f)
+        .def_prop_ro("total_contact_count", &joltsim::VecWorld::total_contact_count)
+        .def_prop_ro("contact_counts", [](joltsim::VecWorld& vw) {
+            return UIntOutArray1D(const_cast<uint32_t*>(vw.contact_counts_data()), {vw.num_envs()});
+        }, nb::rv_policy::reference_internal)
+        .def_prop_ro("contacts", [contact_dtype](nb::handle self) {
+            const auto& vw = nb::cast<const joltsim::VecWorld&>(self);
+            return make_contact_view(self, contact_dtype, vw.contacts_data(), vw.total_contact_count());
+        })
         .def_prop_ro("num_envs", &joltsim::VecWorld::num_envs)
         .def_prop_ro("num_threads", &joltsim::VecWorld::num_threads)
         .def_prop_ro("num_bodies", &joltsim::VecWorld::num_bodies)
