@@ -58,7 +58,7 @@ obs, rewards, terminated, truncated, infos = env.step(env.action_space.sample())
 # Damped Least-Squares IK on World
 w = joltsim.World()
 w.add_articulation(model.desc)
-q_sol = w.calculate_ik(0, len(model.link_names) - 3, target_pos=[0.45, 0.20, 0.45])
+q_sol = w.calculate_ik(0, w.body_id("panda_link7"), target_pos=[0.45, 0.20, 0.45])
 ```
 
 ### JoltSim Studio (Browser 3D UI)
