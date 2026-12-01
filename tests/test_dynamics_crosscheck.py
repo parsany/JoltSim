@@ -171,3 +171,31 @@ def test_collision_filtering_pair_and_group_mask():
     # s1 ignored ground -> fell below z=0; s2 collided with ground -> rests near z=0.2
     assert w.body_pos[s1, 2] < -0.5
     assert abs(float(w.body_pos[s2, 2]) - 0.2) < 0.05
+
+
+def test_collision_filtering_ground_vs_articulation_link():
+    """Verify set_collision_filter_pair works between standalone ground (group 0) and articulation links."""
+    w = joltsim.World()
+    ground_idx = w.add_ground_plane(z=0.0)
+
+    art = joltsim.ArticulationDesc()
+    art.fixed_base = False
+    base = joltsim.BodyDesc()
+    base.name = "floating_box"
+    base.pos = [0.0, 0.0, 0.3]
+    base.mass = 1.0
+    s = joltsim.ShapeDesc()
+    s.type = joltsim.ShapeType.Box
+    s.half_extents = [0.1, 0.1, 0.1]
+    base.collision_shapes = [s]
+    art.links = [base]
+    w.add_articulation(art)
+
+    link_body_idx = 1
+    w.set_collision_filter_pair(ground_idx, link_body_idx, False)
+    w.optimize_broadphase()
+
+    for _ in range(60):
+        w.step(1.0 / 60.0, substeps=2)
+
+    assert w.body_pos[link_body_idx, 2] < -0.5

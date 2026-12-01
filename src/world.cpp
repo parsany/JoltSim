@@ -468,7 +468,7 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
             body_filter_groups_.resize(body_idx + 1, 0xFFFFFFFFu);
             body_filter_masks_.resize(body_idx + 1, 0xFFFFFFFFu);
         }
-        bcs.mCollisionGroup = JPH::CollisionGroup(world_group_filter_.GetPtr(), group_id, body_idx);
+        bcs.mCollisionGroup = JPH::CollisionGroup(world_group_filter_.GetPtr(), 0, body_idx);
         bcs.mFriction = link_desc.friction;
         bcs.mRestitution = link_desc.restitution;
         bcs.mLinearDamping = link_desc.linear_damping;

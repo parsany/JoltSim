@@ -471,7 +471,8 @@ NB_MODULE(_core, m) {
                 throw std::invalid_argument("qvel and qacc must have length >= nv");
             }
             return w.calculate_inverse_dynamics(art_idx, qpos.data(), qvel.data(), qacc.data());
-        }, nb::arg("art_idx"), nb::arg("qpos"), nb::arg("qvel"), nb::arg("qacc"))
+        }, nb::arg("art_idx"), nb::arg("qpos"), nb::arg("qvel"), nb::arg("qacc"),
+        "Compute M(q)*qacc + g(q) at the current World pose (quasi-static; omits Coriolis C(q,qvel)*qvel).")
         .def("get_joint_ft_sensor", [](const joltsim::World& w, uint32_t art_idx) {
             std::vector<float> ft = w.get_joint_ft_sensor(art_idx);
             nb::module_ np = nb::module_::import_("numpy");
