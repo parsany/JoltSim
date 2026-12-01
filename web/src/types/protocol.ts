@@ -41,6 +41,14 @@ export interface SoftBodyMeta {
   faces: number[];
 }
 
+export interface SiteMeta {
+  site_idx: number;
+  name: string;
+  body_idx: number;
+  local_pos: [number, number, number];
+  local_quat: [number, number, number, number];
+}
+
 export interface SceneMetadata {
   type: "scene_metadata";
   title: string;
@@ -52,6 +60,7 @@ export interface SceneMetadata {
   bodies: BodyMeta[];
   joints: JointMeta[];
   soft_bodies: SoftBodyMeta[];
+  sites?: SiteMeta[];
 }
 
 export interface SimFrame {

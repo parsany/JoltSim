@@ -14,6 +14,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -116,6 +117,14 @@ public:
 
     void set_collision_filter_pair(uint32_t body1, uint32_t body2, bool enable);
     void set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, uint32_t mask);
+
+    // Phase 6: Name lookups & Sites
+    int32_t body_id(const std::string& name) const;
+    int32_t joint_id(const std::string& name) const;
+    int32_t site_id(const std::string& name) const;
+    uint32_t add_site(const SiteDesc& desc);
+    std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t site_idx) const;
+    const std::vector<SiteDesc>& sites() const { return sites_; }
 
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
     uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
@@ -222,6 +231,7 @@ private:
     std::vector<SceneBodyMeta> scene_bodies_;
     std::vector<SceneJointMeta> scene_joints_;
     std::vector<SceneSoftBodyMeta> scene_soft_bodies_;
+    std::vector<SiteDesc> sites_;
     std::vector<JPH::Ref<JPH::Constraint>> runtime_constraints_;
 
     JPH::Ref<JPH::GroupFilterTable> world_group_filter_;

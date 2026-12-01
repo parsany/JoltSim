@@ -44,7 +44,9 @@ void ArticulationRuntime::apply_controls(JPH::PhysicsSystem& sys, const float* c
         if (!j.is_actuated || j.motor.mode == MotorMode::Off) {
             continue;
         }
-        const float target = ctrl_ptr[j.ctrl_offset];
+        const float target = (j.mimic_joint_idx >= 0)
+            ? (j.mimic_multiplier * ctrl_ptr[j.mimic_ctrl_offset] + j.mimic_offset)
+            : ctrl_ptr[j.ctrl_offset];
 
         if (j.motor.mode == MotorMode::Torque) {
             const float effort = std::clamp(target, -j.motor.max_effort, j.motor.max_effort);
@@ -192,6 +194,22 @@ void ArticulationRuntime::read_state(const JPH::PhysicsSystem& sys,
             } else {
                 joint_err_ptr[ji] = anchor_delta.Length();
             }
+        }
+
+        if (j.type == JointType::Spherical) {
+            JPH::Quat q_cs = j.constraint->GetRotationInConstraintSpace();
+            if (q_cs.GetW() < 0.0f) {
+                q_cs = -q_cs;
+            }
+            qpos_ptr[j.qpos_offset + 0] = q_cs.GetX();
+            qpos_ptr[j.qpos_offset + 1] = q_cs.GetY();
+            qpos_ptr[j.qpos_offset + 2] = q_cs.GetZ();
+            qpos_ptr[j.qpos_offset + 3] = q_cs.GetW();
+            const JPH::Vec3 w_rel = b2.GetAngularVelocity() - b1.GetAngularVelocity();
+            qvel_ptr[j.qvel_offset + 0] = w_rel.GetX();
+            qvel_ptr[j.qvel_offset + 1] = w_rel.GetY();
+            qvel_ptr[j.qvel_offset + 2] = w_rel.GetZ();
+            continue;
         }
 
         if (!j.is_actuated) {

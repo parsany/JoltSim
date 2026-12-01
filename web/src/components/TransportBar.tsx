@@ -3,6 +3,7 @@ import {
   Camera,
   Download,
   Grid2x2,
+  Hand,
   Pause,
   Play,
   RotateCcw,
@@ -18,6 +19,7 @@ interface TransportBarProps {
   paused: boolean;
   speed: number;
   isVec: boolean;
+  canPickDemo: boolean;
   viewMode: "single" | "grid";
   recording: boolean;
   onPlayPause: () => void;
@@ -26,6 +28,7 @@ interface TransportBarProps {
   onSpeedChange: (s: number) => void;
   onSaveSnapshot: () => void;
   onLoadSnapshot: () => void;
+  onPickDemo: () => void;
   onToggleViewMode: () => void;
   onPreset: (p: CameraPreset) => void;
   onToggleRecord: () => void;
@@ -37,6 +40,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
   paused,
   speed,
   isVec,
+  canPickDemo,
   viewMode,
   recording,
   onPlayPause,
@@ -45,6 +49,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
   onSpeedChange,
   onSaveSnapshot,
   onLoadSnapshot,
+  onPickDemo,
   onToggleViewMode,
   onPreset,
   onToggleRecord,
@@ -108,6 +113,16 @@ export const TransportBar: React.FC<TransportBarProps> = ({
         >
           <Download className="w-3.5 h-3.5" /> Restore
         </button>
+
+        {canPickDemo && (
+          <button
+            onClick={onPickDemo}
+            title="Run Panda Pick-and-Lift Animation"
+            className="px-2 py-1.5 rounded bg-[var(--surface)] hover:brightness-110 text-[var(--info)] border border-[var(--info)]/40 flex items-center gap-1"
+          >
+            <Hand className="w-3.5 h-3.5" /> Pick Demo
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-1.5">

@@ -34,6 +34,10 @@ struct ArticulationJointRuntime {
     uint32_t qpos_offset = 0;      // Index into articulation qpos slice
     uint32_t qvel_offset = 0;      // Index into articulation qvel slice
     uint32_t ctrl_offset = 0;      // Index into articulation ctrl slice
+    int32_t mimic_joint_idx = -1;
+    uint32_t mimic_ctrl_offset = 0;
+    float mimic_multiplier = 1.0f;
+    float mimic_offset = 0.0f;
 };
 
 struct ArticulationRuntime {

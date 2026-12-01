@@ -78,10 +78,78 @@ class ViewerServer:
         self._sps_steps = 0
         self._current_sps = 0.0
         self._step_accum = 0.0
+        self._pick_phase = 0
+        self._pick_phase_applied = 0
+        self._pick_timer = 0.0
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self._actual_port}"
+
+    def _step_pick_demo(self) -> None:
+        """Simple 4-phase pick-and-lift animation using calculate_ik."""
+        self._pick_timer += self.dt
+        if self._pick_phase_applied != self._pick_phase:
+            meta = self.world.get_scene_metadata()
+            art0_links = [b for b in meta["bodies"] if b["art_idx"] == 0]
+            if not art0_links:
+                self._pick_phase = 0
+                return
+            ee_link = art0_links[-3]["link_idx"] if len(art0_links) >= 3 else art0_links[-1]["link_idx"]
+
+            target_xy = [0.45, 0.0]
+            target_z = 0.022
+            for b in meta["bodies"]:
+                if b["art_idx"] < 0 and not b["is_static"]:
+                    bp = self.world.body_pos[b["body_idx"]]
+                    target_xy = [float(bp[0]), float(bp[1])]
+                    target_z = float(bp[2])
+                    break
+
+            down_quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+
+            if self._pick_phase == 1:  # Approach above object, fingers open
+                q = np.asarray(
+                    self.world.calculate_ik(
+                        0, ee_link, np.array([target_xy[0], target_xy[1], target_z + 0.32], dtype=np.float32), down_quat
+                    ),
+                    dtype=np.float32,
+                )
+                self.world.ctrl[:7] = q[:7]
+                self.world.ctrl[7:9] = 0.04
+            elif self._pick_phase == 2:  # Descend to grasp (panda_link7 is ~0.193m above finger pads)
+                q = np.asarray(
+                    self.world.calculate_ik(
+                        0, ee_link, np.array([target_xy[0], target_xy[1], target_z + 0.193], dtype=np.float32), down_quat
+                    ),
+                    dtype=np.float32,
+                )
+                self.world.ctrl[:7] = q[:7]
+                self.world.ctrl[7:9] = 0.04
+            elif self._pick_phase == 3:  # Close fingers
+                self.world.ctrl[7:9] = 0.0
+            elif self._pick_phase == 4:  # Lift up
+                q = np.asarray(
+                    self.world.calculate_ik(
+                        0, ee_link, np.array([target_xy[0], target_xy[1], 0.45], dtype=np.float32), down_quat
+                    ),
+                    dtype=np.float32,
+                )
+                self.world.ctrl[:7] = q[:7]
+                self.world.ctrl[7:9] = 0.0
+            self._pick_phase_applied = self._pick_phase
+
+        if self._pick_phase == 1 and self._pick_timer >= 1.4:
+            self._pick_phase = 2
+            self._pick_timer = 0.0
+        elif self._pick_phase == 2 and self._pick_timer >= 1.4:
+            self._pick_phase = 3
+            self._pick_timer = 0.0
+        elif self._pick_phase == 3 and self._pick_timer >= 0.9:
+            self._pick_phase = 4
+            self._pick_timer = 0.0
+        elif self._pick_phase == 4 and self._pick_timer >= 1.5:
+            self._pick_phase = 0
 
     def _get_metadata_json(self) -> str:
         meta = self.world.get_scene_metadata()
@@ -96,6 +164,7 @@ class ViewerServer:
             "bodies": meta["bodies"],
             "joints": meta["joints"],
             "soft_bodies": meta["soft_bodies"],
+            "sites": meta.get("sites", []),
         }
         return json.dumps(payload)
 
@@ -257,6 +326,19 @@ class ViewerServer:
                 self.view_mode = str(data.get("mode", "single"))
                 if "env_idx" in data:
                     self.selected_env = int(data["env_idx"])
+            elif cmd == "apply_force":
+                b_idx = int(data["body_idx"])
+                force = [float(x) for x in data["force"][:3]]
+                pos = [float(x) for x in data["pos"][:3]] if "pos" in data and data["pos"] is not None else None
+                if self.is_vec:
+                    self.world.apply_external_force(self.selected_env, b_idx, force, pos=pos)
+                else:
+                    self.world.apply_external_force(b_idx, force, pos=pos)
+            elif cmd == "pick_demo":
+                self.paused = False
+                self._pick_phase = 1
+                self._pick_phase_applied = 0
+                self._pick_timer = 0.0
 
     async def _process_request(self, connection: Any, request: Any):
         upgrade = request.headers.get("Upgrade", "")
@@ -307,6 +389,8 @@ class ViewerServer:
                     n_steps = 0
 
                 for _ in range(n_steps):
+                    if self._pick_phase > 0 and not self.is_vec and int(self.world.nu) >= 9:
+                        self._step_pick_demo()
                     self.world.step(self.dt, substeps=self.substeps)
                     self.sim_time += self.dt
                     steps_this_tick += 1

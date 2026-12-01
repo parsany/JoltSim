@@ -15,6 +15,14 @@ interface JointControlsProps {
   onToggleRays: () => void;
   showSoftWireframe: boolean;
   onToggleSoftWireframe: () => void;
+  showFrames: boolean;
+  onToggleFrames: () => void;
+  showJointAxes: boolean;
+  onToggleJointAxes: () => void;
+  showInertiaBoxes: boolean;
+  onToggleInertiaBoxes: () => void;
+  showSites: boolean;
+  onToggleSites: () => void;
 }
 
 export const JointControls: React.FC<JointControlsProps> = ({
@@ -30,8 +38,23 @@ export const JointControls: React.FC<JointControlsProps> = ({
   onToggleRays,
   showSoftWireframe,
   onToggleSoftWireframe,
+  showFrames,
+  onToggleFrames,
+  showJointAxes,
+  onToggleJointAxes,
+  showInertiaBoxes,
+  onToggleInertiaBoxes,
+  showSites,
+  onToggleSites,
 }) => {
   const actuated = metadata?.joints.filter((j) => j.is_actuated) ?? [];
+
+  const toggleCls = (active: boolean, activeClasses: string) =>
+    `px-2 py-1 rounded border text-left ${
+      active
+        ? activeClasses
+        : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
+    }`;
 
   return (
     <aside className="w-72 bg-[var(--secondary)] border-l border-[var(--border)] flex flex-col text-xs overflow-hidden">
@@ -51,37 +74,37 @@ export const JointControls: React.FC<JointControlsProps> = ({
       </div>
 
       <div className="p-3 border-b border-[var(--border)] space-y-2">
-        <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-          Physics Overlays
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+            Physics Overlays
+          </span>
+          <span className="text-[10px] text-[var(--text-muted)]">Shift+Drag to push</span>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={onToggleContacts}
-            className={`px-2 py-1 rounded border text-left ${
-              showContacts
-                ? "bg-[var(--warning)]/20 border-[var(--warning)]/50 text-[var(--warning)]"
-                : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
-            }`}
+            className={toggleCls(
+              showContacts,
+              "bg-[var(--warning)]/20 border-[var(--warning)]/50 text-[var(--warning)]"
+            )}
           >
             Contacts
           </button>
           <button
             onClick={onToggleRays}
-            className={`px-2 py-1 rounded border text-left ${
-              showRays
-                ? "bg-[var(--success)]/20 border-[var(--success)]/50 text-[var(--success)]"
-                : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
-            }`}
+            className={toggleCls(
+              showRays,
+              "bg-[var(--success)]/20 border-[var(--success)]/50 text-[var(--success)]"
+            )}
           >
             LiDAR Rays
           </button>
           <button
             onClick={onToggleSoftWireframe}
-            className={`px-2 py-1 rounded border text-left ${
-              showSoftWireframe
-                ? "bg-[var(--info)]/20 border-[var(--info)]/50 text-[var(--info)]"
-                : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
-            }`}
+            className={toggleCls(
+              showSoftWireframe,
+              "bg-[var(--info)]/20 border-[var(--info)]/50 text-[var(--info)]"
+            )}
           >
             Soft Wireframe
           </button>
@@ -95,6 +118,42 @@ export const JointControls: React.FC<JointControlsProps> = ({
             }`}
           >
             <Crosshair className="w-3 h-3" /> IK Gizmo
+          </button>
+          <button
+            onClick={onToggleFrames}
+            className={toggleCls(
+              showFrames,
+              "bg-[var(--accent)]/20 border-[var(--accent)]/50 text-[var(--info)]"
+            )}
+          >
+            Body Frames
+          </button>
+          <button
+            onClick={onToggleJointAxes}
+            className={toggleCls(
+              showJointAxes,
+              "bg-[var(--accent)]/20 border-[var(--accent)]/50 text-[var(--info)]"
+            )}
+          >
+            Joint Axes
+          </button>
+          <button
+            onClick={onToggleInertiaBoxes}
+            className={toggleCls(
+              showInertiaBoxes,
+              "bg-[var(--accent)]/20 border-[var(--accent)]/50 text-[var(--info)]"
+            )}
+          >
+            Inertia Boxes
+          </button>
+          <button
+            onClick={onToggleSites}
+            className={toggleCls(
+              showSites,
+              "bg-[var(--accent)]/20 border-[var(--accent)]/50 text-[var(--info)]"
+            )}
+          >
+            Sites
           </button>
         </div>
       </div>

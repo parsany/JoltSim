@@ -14,6 +14,10 @@ export function App() {
   const [showContacts, setShowContacts] = useState(true);
   const [showRays, setShowRays] = useState(true);
   const [showSoftWireframe, setShowSoftWireframe] = useState(false);
+  const [showFrames, setShowFrames] = useState(false);
+  const [showJointAxes, setShowJointAxes] = useState(false);
+  const [showInertiaBoxes, setShowInertiaBoxes] = useState(false);
+  const [showSites, setShowSites] = useState(true);
   const [ikEnabled, setIkEnabled] = useState(false);
   const [preset, setPreset] = useState<CameraPreset>("persp");
   const [presetNonce, setPresetNonce] = useState(0);
@@ -80,6 +84,7 @@ export function App() {
         paused={hudState.paused}
         speed={speed}
         isVec={metadata?.is_vec ?? false}
+        canPickDemo={!(metadata?.is_vec ?? false) && (metadata?.nu ?? 0) >= 9}
         viewMode={hudState.viewMode}
         recording={recording}
         onPlayPause={() => sendCommand({ cmd: hudState.paused ? "play" : "pause" })}
@@ -91,6 +96,7 @@ export function App() {
         }}
         onSaveSnapshot={() => sendCommand({ cmd: "save_snapshot" })}
         onLoadSnapshot={() => sendCommand({ cmd: "load_snapshot" })}
+        onPickDemo={() => sendCommand({ cmd: "pick_demo" })}
         onToggleViewMode={() =>
           sendCommand({
             cmd: "set_view_mode",
@@ -121,10 +127,17 @@ export function App() {
             showContacts={showContacts}
             showRays={showRays}
             showSoftWireframe={showSoftWireframe}
+            showFrames={showFrames}
+            showJointAxes={showJointAxes}
+            showInertiaBoxes={showInertiaBoxes}
+            showSites={showSites}
             ikEnabled={ikEnabled}
             ikLinkIdx={ikLinkIdx}
             onSolveIK={(artIdx, linkIdx, pos) =>
               sendCommand({ cmd: "solve_ik", art_idx: artIdx, link_idx: linkIdx, pos })
+            }
+            onApplyForce={(bodyIdx, force, pos) =>
+              sendCommand({ cmd: "apply_force", body_idx: bodyIdx, force, pos })
             }
             preset={preset}
             presetNonce={presetNonce}
@@ -174,6 +187,14 @@ export function App() {
           }}
           showSoftWireframe={showSoftWireframe}
           onToggleSoftWireframe={() => setShowSoftWireframe((v) => !v)}
+          showFrames={showFrames}
+          onToggleFrames={() => setShowFrames((v) => !v)}
+          showJointAxes={showJointAxes}
+          onToggleJointAxes={() => setShowJointAxes((v) => !v)}
+          showInertiaBoxes={showInertiaBoxes}
+          onToggleInertiaBoxes={() => setShowInertiaBoxes((v) => !v)}
+          showSites={showSites}
+          onToggleSites={() => setShowSites((v) => !v)}
         />
       </div>
     </div>

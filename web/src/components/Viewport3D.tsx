@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, TransformControls } from "@react-three/drei";
 import * as THREE from "three";
 import { SceneMetadata, SimFrame } from "../types/protocol";
 import { SceneMeshes } from "./SceneMeshes";
-import { Overlays3D } from "./Overlays3D";
+import { Overlays3D, PerturbArrow } from "./Overlays3D";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -28,6 +28,76 @@ const CameraController: React.FC<CameraControllerProps> = ({ preset, presetNonce
   return null;
 };
 
+interface PerturbControllerProps {
+  dragRef: React.MutableRefObject<{
+    active: boolean;
+    bodyIdx: number;
+    hitPoint: THREE.Vector3;
+    plane: THREE.Plane;
+  }>;
+  perturbArrowRef: React.MutableRefObject<PerturbArrow>;
+  onApplyForce: (bodyIdx: number, force: [number, number, number], pos: [number, number, number]) => void;
+  onEndDrag: () => void;
+}
+
+const PerturbController: React.FC<PerturbControllerProps> = ({
+  dragRef,
+  perturbArrowRef,
+  onApplyForce,
+  onEndDrag,
+}) => {
+  const { camera, gl } = useThree();
+
+  useEffect(() => {
+    const dom = gl.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const target = new THREE.Vector3();
+
+    const onMove = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d.active) return;
+      const rect = dom.getBoundingClientRect();
+      ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(d.plane, target)) {
+        const delta = target.clone().sub(d.hitPoint);
+        const k = 120.0;
+        const f = delta.multiplyScalar(k);
+        if (f.length() > 250.0) f.setLength(250.0);
+        onApplyForce(
+          d.bodyIdx,
+          [f.x, f.y, f.z],
+          [d.hitPoint.x, d.hitPoint.y, d.hitPoint.z]
+        );
+        perturbArrowRef.current = {
+          active: true,
+          start: [d.hitPoint.x, d.hitPoint.y, d.hitPoint.z],
+          end: [target.x, target.y, target.z],
+        };
+      }
+    };
+
+    const onUp = () => {
+      if (dragRef.current.active) {
+        dragRef.current.active = false;
+        perturbArrowRef.current.active = false;
+        onEndDrag();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [camera, gl, dragRef, perturbArrowRef, onApplyForce, onEndDrag]);
+
+  return null;
+};
+
 interface Viewport3DProps {
   metadata: SceneMetadata | null;
   latestFrameRef: React.MutableRefObject<SimFrame | null>;
@@ -36,9 +106,14 @@ interface Viewport3DProps {
   showContacts: boolean;
   showRays: boolean;
   showSoftWireframe: boolean;
+  showFrames: boolean;
+  showJointAxes: boolean;
+  showInertiaBoxes: boolean;
+  showSites: boolean;
   ikEnabled: boolean;
   ikLinkIdx: number;
   onSolveIK: (artIdx: number, linkIdx: number, pos: [number, number, number]) => void;
+  onApplyForce: (bodyIdx: number, force: [number, number, number], pos: [number, number, number]) => void;
   preset: CameraPreset;
   presetNonce: number;
   canvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
@@ -52,22 +127,57 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   showContacts,
   showRays,
   showSoftWireframe,
+  showFrames,
+  showJointAxes,
+  showInertiaBoxes,
+  showSites,
   ikEnabled,
   ikLinkIdx,
   onSolveIK,
+  onApplyForce,
   preset,
   presetNonce,
   canvasRef,
 }) => {
   const ikTargetRef = useRef<THREE.Mesh | null>(null);
+  const [orbitEnabled, setOrbitEnabled] = useState(true);
+  const camRef = useRef<THREE.Camera | null>(null);
+  const dragRef = useRef({
+    active: false,
+    bodyIdx: 0,
+    hitPoint: new THREE.Vector3(),
+    plane: new THREE.Plane(),
+  });
+  const perturbArrowRef = useRef<PerturbArrow>({
+    active: false,
+    start: [0, 0, 0],
+    end: [0, 0, 0],
+  });
+
+  const handleStartPerturb = (bodyIdx: number, hit: [number, number, number]) => {
+    const cam = camRef.current;
+    if (!cam) return;
+    const normal = new THREE.Vector3();
+    cam.getWorldDirection(normal).negate();
+    const hp = new THREE.Vector3(hit[0], hit[1], hit[2]);
+    dragRef.current = {
+      active: true,
+      bodyIdx,
+      hitPoint: hp,
+      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hp),
+    };
+    perturbArrowRef.current = { active: true, start: hit, end: hit };
+    setOrbitEnabled(false);
+  };
 
   return (
     <div className="relative w-full h-full bg-[var(--background)]">
       <Canvas
         shadows
         camera={{ position: [2.2, -2.2, 1.6], fov: 45, up: [0, 0, 1], near: 0.02, far: 200 }}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, camera }) => {
           canvasRef.current = gl.domElement;
+          camRef.current = camera;
         }}
         onPointerMissed={() => onSelectBody(null)}
       >
@@ -102,7 +212,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         />
 
         <CameraController preset={preset} presetNonce={presetNonce} />
-        <OrbitControls makeDefault target={[0, 0, 0.4]} />
+        <OrbitControls makeDefault enabled={orbitEnabled} target={[0, 0, 0.4]} />
+        <PerturbController
+          dragRef={dragRef}
+          perturbArrowRef={perturbArrowRef}
+          onApplyForce={onApplyForce}
+          onEndDrag={() => setOrbitEnabled(true)}
+        />
 
         {metadata && (
           <SceneMeshes
@@ -110,14 +226,21 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             latestFrameRef={latestFrameRef}
             selectedBodyIdx={selectedBodyIdx}
             onSelectBody={onSelectBody}
+            onStartPerturb={handleStartPerturb}
             showSoftWireframe={showSoftWireframe}
           />
         )}
 
         <Overlays3D
+          metadata={metadata}
           latestFrameRef={latestFrameRef}
           showContacts={showContacts}
           showRays={showRays}
+          showFrames={showFrames}
+          showJointAxes={showJointAxes}
+          showInertiaBoxes={showInertiaBoxes}
+          showSites={showSites}
+          perturbArrowRef={perturbArrowRef}
         />
 
         {ikEnabled && (

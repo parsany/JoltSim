@@ -66,10 +66,11 @@ def _cmd_studio(args: argparse.Namespace) -> int:
             box = joltsim.BodyDesc()
             box.name = "target_cube"
             box.pos = [0.45, 0.0, 0.25]
-            box.mass = 0.5
+            box.mass = 0.2
+            box.friction = 1.2
             s = joltsim.ShapeDesc()
             s.type = joltsim.ShapeType.Box
-            s.half_extents = [0.04, 0.04, 0.04]
+            s.half_extents = [0.022, 0.022, 0.022]
             box.collision_shapes = [s]
             world.add_body(box)
 

@@ -111,7 +111,8 @@ nb::object make_rayhit_view_2d(nb::handle owner, nb::handle rayhit_dtype, const 
 static nb::dict scene_metadata_to_dict(
     const std::vector<joltsim::SceneBodyMeta>& bodies,
     const std::vector<joltsim::SceneJointMeta>& joints,
-    const std::vector<joltsim::SceneSoftBodyMeta>& soft_bodies) {
+    const std::vector<joltsim::SceneSoftBodyMeta>& soft_bodies,
+    const std::vector<joltsim::SiteDesc>& sites) {
     nb::list b_list;
     for (const auto& b : bodies) {
         nb::dict bd;
@@ -168,10 +169,23 @@ static nb::dict scene_metadata_to_dict(
         sb_list.append(std::move(sbd));
     }
 
+    nb::list site_list;
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& s = sites[i];
+        nb::dict sd;
+        sd["site_idx"] = static_cast<uint32_t>(i);
+        sd["name"] = s.name;
+        sd["body_idx"] = s.body_idx;
+        sd["local_pos"] = std::vector<float>{s.local_pos[0], s.local_pos[1], s.local_pos[2]};
+        sd["local_quat"] = std::vector<float>{s.local_quat[0], s.local_quat[1], s.local_quat[2], s.local_quat[3]};
+        site_list.append(std::move(sd));
+    }
+
     nb::dict out;
     out["bodies"] = std::move(b_list);
     out["joints"] = std::move(j_list);
     out["soft_bodies"] = std::move(sb_list);
+    out["sites"] = std::move(site_list);
     return out;
 }
 
@@ -196,7 +210,8 @@ NB_MODULE(_core, m) {
         .value("Revolute", joltsim::JointType::Revolute)
         .value("Continuous", joltsim::JointType::Continuous)
         .value("Prismatic", joltsim::JointType::Prismatic)
-        .value("Fixed", joltsim::JointType::Fixed);
+        .value("Fixed", joltsim::JointType::Fixed)
+        .value("Spherical", joltsim::JointType::Spherical);
 
     nb::enum_<joltsim::MotorMode>(m, "MotorMode")
         .value("Off", joltsim::MotorMode::Off)
@@ -326,7 +341,21 @@ NB_MODULE(_core, m) {
         .def_rw("upper_limit", &joltsim::JointDesc::upper_limit)
         .def_rw("velocity_steps_override", &joltsim::JointDesc::velocity_steps_override)
         .def_rw("position_steps_override", &joltsim::JointDesc::position_steps_override)
-        .def_rw("motor", &joltsim::JointDesc::motor);
+        .def_rw("motor", &joltsim::JointDesc::motor)
+        .def_rw("mimic_joint_idx", &joltsim::JointDesc::mimic_joint_idx)
+        .def_rw("mimic_multiplier", &joltsim::JointDesc::mimic_multiplier)
+        .def_rw("mimic_offset", &joltsim::JointDesc::mimic_offset);
+
+    nb::class_<joltsim::SiteDesc>(m, "SiteDesc")
+        .def(nb::init<>())
+        .def_rw("name", &joltsim::SiteDesc::name)
+        .def_rw("body_idx", &joltsim::SiteDesc::body_idx)
+        .def_prop_rw("local_pos",
+            [](const joltsim::SiteDesc& s) { return vec3_to_arr(s.local_pos); },
+            [](joltsim::SiteDesc& s, const std::array<float, 3>& a) { arr_to_vec3(a, s.local_pos); })
+        .def_prop_rw("local_quat",
+            [](const joltsim::SiteDesc& s) { return quat_to_arr(s.local_quat); },
+            [](joltsim::SiteDesc& s, const std::array<float, 4>& a) { arr_to_quat(a, s.local_quat); });
 
     nb::class_<joltsim::ArticulationDesc>(m, "ArticulationDesc")
         .def(nb::init<>())
@@ -400,8 +429,19 @@ NB_MODULE(_core, m) {
             w.load_state(std::string(data.c_str(), data.size()));
         }, nb::arg("data"))
         .def("get_scene_metadata", [](const joltsim::World& w) {
-            return scene_metadata_to_dict(w.scene_bodies(), w.scene_joints(), w.scene_soft_bodies());
+            return scene_metadata_to_dict(w.scene_bodies(), w.scene_joints(), w.scene_soft_bodies(), w.sites());
         })
+        .def("body_id", &joltsim::World::body_id, nb::arg("name"))
+        .def("joint_id", &joltsim::World::joint_id, nb::arg("name"))
+        .def("site_id", &joltsim::World::site_id, nb::arg("name"))
+        .def("add_site", &joltsim::World::add_site, nb::arg("desc"))
+        .def("get_site_pose", [](const joltsim::World& w, uint32_t site_idx) {
+            auto [p, q] = w.get_site_pose(site_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            return nb::make_tuple(
+                np.attr("array")(std::vector<float>(p.begin(), p.end()), np.attr("float32")),
+                np.attr("array")(std::vector<float>(q.begin(), q.end()), np.attr("float32")));
+        }, nb::arg("site_idx"))
         .def("apply_external_force", [](joltsim::World& w,
                                         uint32_t body_idx,
                                         const std::array<float, 3>& force,
@@ -603,8 +643,19 @@ NB_MODULE(_core, m) {
             vw.load_state(raw);
         }, nb::arg("states"))
         .def("get_scene_metadata", [](const joltsim::VecWorld& vw) {
-            return scene_metadata_to_dict(vw.scene_bodies(), vw.scene_joints(), vw.scene_soft_bodies());
+            return scene_metadata_to_dict(vw.scene_bodies(), vw.scene_joints(), vw.scene_soft_bodies(), vw.sites());
         })
+        .def("body_id", &joltsim::VecWorld::body_id, nb::arg("name"))
+        .def("joint_id", &joltsim::VecWorld::joint_id, nb::arg("name"))
+        .def("site_id", &joltsim::VecWorld::site_id, nb::arg("name"))
+        .def("add_site", &joltsim::VecWorld::add_site, nb::arg("desc"))
+        .def("get_site_pose", [](const joltsim::VecWorld& vw, uint32_t env_idx, uint32_t site_idx) {
+            auto [p, q] = vw.get_site_pose(env_idx, site_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            return nb::make_tuple(
+                np.attr("array")(std::vector<float>(p.begin(), p.end()), np.attr("float32")),
+                np.attr("array")(std::vector<float>(q.begin(), q.end()), np.attr("float32")));
+        }, nb::arg("env_idx"), nb::arg("site_idx"))
         .def("change_dynamics", &joltsim::VecWorld::change_dynamics,
              nb::arg("env_idx"),
              nb::arg("body_idx"),

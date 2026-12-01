@@ -60,6 +60,7 @@ enum class JointType : uint8_t {
     Continuous = 1,
     Prismatic = 2,
     Fixed = 3,
+    Spherical = 4,
 };
 
 enum class MotorMode : uint8_t {
@@ -121,6 +122,16 @@ struct JointDesc {
     uint32_t velocity_steps_override = 0;
     uint32_t position_steps_override = 0;
     MotorConfig motor;
+    int32_t mimic_joint_idx = -1;
+    float mimic_multiplier = 1.0f;
+    float mimic_offset = 0.0f;
+};
+
+struct SiteDesc {
+    std::string name;
+    uint32_t body_idx = 0;
+    float local_pos[3] = {0.0f, 0.0f, 0.0f};
+    float local_quat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct ArticulationDesc {

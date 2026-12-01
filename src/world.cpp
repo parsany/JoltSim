@@ -578,6 +578,10 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
             actuated = true;
             motor_axis = EAxis::TranslationX;
             cs.SetLimitedAxis(EAxis::TranslationX, jd.lower_limit, jd.upper_limit);
+        } else if (jd.type == JointType::Spherical) {
+            cs.MakeFreeAxis(EAxis::RotationX);
+            cs.MakeFreeAxis(EAxis::RotationY);
+            cs.MakeFreeAxis(EAxis::RotationZ);
         }
 
         if (actuated) {
@@ -623,12 +627,33 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
         jr.last_raw_angle = -zero_offset;
         jr.unwrapped_angle = 0.0f;
         jr.is_actuated = actuated;
+        jr.mimic_joint_idx = jd.mimic_joint_idx;
+        jr.mimic_multiplier = jd.mimic_multiplier;
+        jr.mimic_offset = jd.mimic_offset;
         if (actuated) {
             jr.qpos_offset = q_offset++;
             jr.qvel_offset = v_offset++;
             jr.ctrl_offset = u_offset++;
+        } else if (jd.type == JointType::Spherical) {
+            jr.qpos_offset = q_offset;
+            jr.qvel_offset = v_offset;
+            q_offset += 4;
+            v_offset += 3;
         }
         art.joints.push_back(std::move(jr));
+    }
+
+    for (auto& jr : art.joints) {
+        if (jr.mimic_joint_idx >= 0 && static_cast<size_t>(jr.mimic_joint_idx) < art.joints.size()) {
+            const auto& leader = art.joints[static_cast<size_t>(jr.mimic_joint_idx)];
+            if (leader.is_actuated) {
+                jr.mimic_ctrl_offset = leader.ctrl_offset;
+            } else {
+                jr.mimic_joint_idx = -1;
+            }
+        } else {
+            jr.mimic_joint_idx = -1;
+        }
     }
 
     art.nq = q_offset;
@@ -1547,6 +1572,62 @@ void World::set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, u
             world_group_filter_->DisableCollision(body_idx, other);
         }
     }
+}
+
+int32_t World::body_id(const std::string& name) const {
+    for (const auto& b : scene_bodies_) {
+        if (b.name == name) {
+            return static_cast<int32_t>(b.body_idx);
+        }
+    }
+    return -1;
+}
+
+int32_t World::joint_id(const std::string& name) const {
+    for (size_t i = 0; i < scene_joints_.size(); ++i) {
+        if (scene_joints_[i].name == name) {
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+int32_t World::site_id(const std::string& name) const {
+    for (size_t i = 0; i < sites_.size(); ++i) {
+        if (sites_[i].name == name) {
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+uint32_t World::add_site(const SiteDesc& desc) {
+    if (desc.body_idx >= body_ids_.size()) {
+        throw std::out_of_range("site body_idx out of range");
+    }
+    const uint32_t idx = static_cast<uint32_t>(sites_.size());
+    sites_.push_back(desc);
+    return idx;
+}
+
+std::pair<std::array<float, 3>, std::array<float, 4>> World::get_site_pose(uint32_t site_idx) const {
+    if (site_idx >= sites_.size()) {
+        throw std::out_of_range("site_idx out of range");
+    }
+    const SiteDesc& s = sites_[site_idx];
+    const size_t i3 = static_cast<size_t>(s.body_idx) * 3;
+    const size_t i4 = static_cast<size_t>(s.body_idx) * 4;
+    const JPH::Vec3 bp(body_pos_[i3 + 0], body_pos_[i3 + 1], body_pos_[i3 + 2]);
+    const JPH::Quat bq(body_quat_[i4 + 0], body_quat_[i4 + 1], body_quat_[i4 + 2], body_quat_[i4 + 3]);
+    const JPH::Vec3 lp = to_jph_vec3(s.local_pos);
+    const JPH::Quat lq = to_jph_quat(s.local_quat);
+
+    const JPH::Vec3 wp = bp + bq * lp;
+    const JPH::Quat wq = (bq * lq).Normalized();
+    return {
+        {wp.GetX(), wp.GetY(), wp.GetZ()},
+        {wq.GetX(), wq.GetY(), wq.GetZ(), wq.GetW()},
+    };
 }
 
 } // namespace joltsim

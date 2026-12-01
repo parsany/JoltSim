@@ -99,6 +99,13 @@ public:
     const std::vector<SceneBodyMeta>& scene_bodies() const { return worlds_[0]->scene_bodies(); }
     const std::vector<SceneJointMeta>& scene_joints() const { return worlds_[0]->scene_joints(); }
     const std::vector<SceneSoftBodyMeta>& scene_soft_bodies() const { return worlds_[0]->scene_soft_bodies(); }
+    const std::vector<SiteDesc>& sites() const { return worlds_[0]->sites(); }
+
+    int32_t body_id(const std::string& name) const { return worlds_[0]->body_id(name); }
+    int32_t joint_id(const std::string& name) const { return worlds_[0]->joint_id(name); }
+    int32_t site_id(const std::string& name) const { return worlds_[0]->site_id(name); }
+    uint32_t add_site(const SiteDesc& desc);
+    std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t env_idx, uint32_t site_idx) const;
 
     // Contiguous (N, D) 64-byte aligned buffers
     float* qpos_data() { return qpos_.data(); }

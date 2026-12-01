@@ -552,6 +552,13 @@ def load_urdf(
             actuated_joint_names.append(j.name)
             if j.mimic_joint is not None:
                 mimic_map[j.name] = (j.mimic_joint, j.mimic_multiplier, j.mimic_offset)
+
+    joint_idx_by_name = {name: i for i, name in enumerate(joint_names)}
+    for j, jd in zip(movable_joints, joints_list):
+        if j.mimic_joint is not None and j.mimic_joint in joint_idx_by_name:
+            jd.mimic_joint_idx = joint_idx_by_name[j.mimic_joint]
+            jd.mimic_multiplier = float(j.mimic_multiplier)
+            jd.mimic_offset = float(j.mimic_offset)
     desc.joints = joints_list
 
     return UrdfModel(

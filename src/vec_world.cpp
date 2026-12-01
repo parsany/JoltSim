@@ -436,4 +436,19 @@ void VecWorld::set_collision_filter_group_mask(uint32_t body_idx, uint32_t group
     }
 }
 
+uint32_t VecWorld::add_site(const SiteDesc& desc) {
+    uint32_t idx = 0;
+    for (auto& w : worlds_) {
+        idx = w->add_site(desc);
+    }
+    return idx;
+}
+
+std::pair<std::array<float, 3>, std::array<float, 4>> VecWorld::get_site_pose(uint32_t env_idx, uint32_t site_idx) const {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    return worlds_[env_idx]->get_site_pose(site_idx);
+}
+
 } // namespace joltsim

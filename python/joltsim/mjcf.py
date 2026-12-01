@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -17,6 +17,7 @@ from joltsim._core import (
     MotorMode,
     ShapeDesc,
     ShapeType,
+    SiteDesc,
 )
 
 
@@ -158,6 +159,7 @@ class MjcfModel:
     motor_joint_names: List[str]
     has_ground_plane: bool
     ground_z: float
+    sites: List[SiteDesc] = field(default_factory=list)
 
 
 def load_mjcf(
@@ -242,6 +244,7 @@ def load_mjcf(
     joint_names: List[str] = []
     actuated_joint_names: List[str] = []
     motor_joint_names: List[str] = []
+    mjcf_sites: List[SiteDesc] = []
 
     if inferred_fixed_base and len(root_joints) > 0:
         wb = BodyDesc()
@@ -440,6 +443,8 @@ def load_mjcf(
                         jd.lower_limit, jd.upper_limit = float(lo), float(hi)
                     else:
                         jd.lower_limit, jd.upper_limit = -1000.0, 1000.0
+                elif jtype_str == "ball":
+                    jd.type = JointType.Spherical
                 else:
                     if limited and "range" in ja:
                         jd.type = JointType.Revolute
@@ -466,10 +471,20 @@ def load_mjcf(
 
                 joints.append(jd)
                 joint_names.append(jname)
-                actuated_joint_names.append(jname)
+                if jd.type != JointType.Spherical:
+                    actuated_joint_names.append(jname)
                 prev_idx = child_idx
 
             cur_link_idx = prev_idx
+
+        for s_el in b_el.findall("site"):
+            sa = s_el.attrib
+            sd = SiteDesc()
+            sd.name = sa.get("name", f"{b_el.attrib.get('name', 'link')}_site")
+            sd.body_idx = cur_link_idx
+            sd.local_pos = list(_floats(sa.get("pos"), (0.0, 0.0, 0.0)))
+            sd.local_quat = _parse_mjcf_quat(s_el, angle_scale).tolist()
+            mjcf_sites.append(sd)
 
         for child_el in b_el.findall("body"):
             _build_body(child_el, cur_link_idx, w_pos, w_quat, False)
@@ -509,4 +524,5 @@ def load_mjcf(
         motor_joint_names=motor_joint_names,
         has_ground_plane=has_ground_plane,
         ground_z=ground_z,
+        sites=mjcf_sites,
     )

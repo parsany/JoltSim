@@ -71,6 +71,7 @@ interface SceneMeshesProps {
   latestFrameRef: React.MutableRefObject<SimFrame | null>;
   selectedBodyIdx: number | null;
   onSelectBody: (idx: number) => void;
+  onStartPerturb: (idx: number, hitPoint: [number, number, number]) => void;
   showSoftWireframe: boolean;
 }
 
@@ -79,6 +80,7 @@ export const SceneMeshes: React.FC<SceneMeshesProps> = ({
   latestFrameRef,
   selectedBodyIdx,
   onSelectBody,
+  onStartPerturb,
   showSoftWireframe,
 }) => {
   const groupRefs = useRef<(THREE.Group | null)[]>([]);
@@ -175,6 +177,12 @@ export const SceneMeshes: React.FC<SceneMeshesProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectBody(bIdx);
+              }}
+              onPointerDown={(e) => {
+                if (e.shiftKey && !body.is_static && envIdx === 0) {
+                  e.stopPropagation();
+                  onStartPerturb(bIdx, [e.point.x, e.point.y, e.point.z]);
+                }
               }}
             >
               {bodyGeometries[bIdx]?.map((sg, sIdx) => (
