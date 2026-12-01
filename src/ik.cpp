@@ -436,49 +436,150 @@ std::vector<float> compute_mass_matrix(const JPH::PhysicsSystem& sys,
 std::vector<float> compute_inverse_dynamics(const JPH::PhysicsSystem& sys,
                                             const ArticulationRuntime& art,
                                             const float* qpos,
-                                            const float* /*qvel*/,
+                                            const float* qvel,
                                             const float* qacc) {
     const uint32_t nv = art.nv;
+    const uint32_t n_links = static_cast<uint32_t>(art.link_body_ids.size());
     std::vector<float> tau(nv, 0.0f);
-    if (nv == 0) {
+    if (nv == 0 || n_links == 0) {
         return tau;
     }
 
-    const std::vector<float> M = compute_mass_matrix(sys, art, qpos);
-    if (qacc != nullptr) {
-        for (uint32_t i = 0; i < nv; ++i) {
-            float sum = 0.0f;
-            for (uint32_t j = 0; j < nv; ++j) {
-                sum += M[i * nv + j] * qacc[j];
-            }
-            tau[i] += sum;
+    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
+
+    // Topological order of joints (parent -> child) via BFS from root link 0
+    std::vector<std::vector<uint32_t>> child_joints(n_links);
+    for (uint32_t ji = 0; ji < static_cast<uint32_t>(art.joints.size()); ++ji) {
+        child_joints[art.joints[ji].parent_link_idx].push_back(ji);
+    }
+    std::vector<uint32_t> joint_order;
+    joint_order.reserve(art.joints.size());
+    std::vector<uint32_t> queue = {0};
+    for (size_t qi = 0; qi < queue.size(); ++qi) {
+        uint32_t u = queue[qi];
+        for (uint32_t ji : child_joints[u]) {
+            joint_order.push_back(ji);
+            queue.push_back(art.joints[ji].child_link_idx);
         }
     }
 
-    // Gravity compensation term: -sum_k J_lin,k^T * (m_k * g)
-    const JPH::Vec3 g = sys.GetGravity();
-    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
-    std::vector<float> jac;
-    for (uint32_t li = 0; li < static_cast<uint32_t>(art.link_body_ids.size()); ++li) {
+    // Per-link inertial properties and world COM pose
+    std::vector<float> link_mass(n_links, 0.0f);
+    std::vector<JPH::Vec3> link_i_diag(n_links, JPH::Vec3::sZero());
+    std::vector<JPH::Quat> link_i_rot(n_links, JPH::Quat::sIdentity());
+    std::vector<JPH::Vec3> p_com(n_links, JPH::Vec3::sZero());
+    std::vector<JPH::Quat> q_com(n_links, JPH::Quat::sIdentity());
+
+    for (uint32_t li = 0; li < n_links; ++li) {
         JPH::BodyLockRead l(lock_iface, art.link_body_ids[li]);
         if (!l.Succeeded()) continue;
         const JPH::Body& b = l.GetBody();
-        if (!b.IsDynamic()) continue;
-        const float inv_m = b.GetMotionProperties()->GetInverseMass();
-        const float mass = (inv_m > 0.0f) ? (1.0f / inv_m) : 0.0f;
-        if (mass <= 0.0f) continue;
-
-        const JPH::RVec3 com = b.GetCenterOfMassPosition();
-        const JPH::Vec3 com_f(static_cast<float>(com.GetX()), static_cast<float>(com.GetY()), static_cast<float>(com.GetZ()));
-        compute_link_jacobian_world(sys, art, li, com_f, jac);
-
-        const float gx = mass * g.GetX();
-        const float gy = mass * g.GetY();
-        const float gz = mass * g.GetZ();
-        for (uint32_t i = 0; i < nv; ++i) {
-            tau[i] -= jac[0 * nv + i] * gx + jac[1 * nv + i] * gy + jac[2 * nv + i] * gz;
+        const JPH::RVec3 cp = b.GetCenterOfMassPosition();
+        p_com[li] = JPH::Vec3(static_cast<float>(cp.GetX()), static_cast<float>(cp.GetY()), static_cast<float>(cp.GetZ()));
+        q_com[li] = b.GetRotation();
+        if (b.IsDynamic()) {
+            const float inv_m = b.GetMotionProperties()->GetInverseMass();
+            link_mass[li] = (inv_m > 0.0f) ? (1.0f / inv_m) : 0.0f;
+            const JPH::Vec3 inv_i = b.GetMotionProperties()->GetInverseInertiaDiagonal();
+            link_i_diag[li] = JPH::Vec3(
+                inv_i.GetX() > 0.0f ? 1.0f / inv_i.GetX() : 0.0f,
+                inv_i.GetY() > 0.0f ? 1.0f / inv_i.GetY() : 0.0f,
+                inv_i.GetZ() > 0.0f ? 1.0f / inv_i.GetZ() : 0.0f);
+            link_i_rot[li] = b.GetMotionProperties()->GetInertiaRotation();
         }
     }
+
+    // Forward kinematics from qpos (if provided) + RNEA forward recursion
+    std::vector<JPH::Vec3> w(n_links, JPH::Vec3::sZero());
+    std::vector<JPH::Vec3> alpha(n_links, JPH::Vec3::sZero());
+    std::vector<JPH::Vec3> a(n_links, -sys.GetGravity());
+    std::vector<JPH::Vec3> j_axis_w(art.joints.size(), JPH::Vec3::sAxisZ());
+    std::vector<JPH::Vec3> j_r_pj(art.joints.size(), JPH::Vec3::sZero());
+    std::vector<JPH::Vec3> j_r_jc(art.joints.size(), JPH::Vec3::sZero());
+
+    for (uint32_t ji : joint_order) {
+        const auto& jr = art.joints[ji];
+        const uint32_t p = jr.parent_link_idx;
+        const uint32_t c = jr.child_link_idx;
+
+        const JPH::Mat44 c2b1 = jr.constraint->GetConstraintToBody1Matrix();
+        const JPH::Mat44 c2b2 = jr.constraint->GetConstraintToBody2Matrix();
+        const JPH::Vec3 t1 = c2b1.GetTranslation();
+        const JPH::Quat q1_c = c2b1.GetQuaternion();
+        const JPH::Vec3 t2 = c2b2.GetTranslation();
+        const JPH::Quat q2_c = c2b2.GetQuaternion();
+
+        JPH::Vec3 jt_p = JPH::Vec3::sZero();
+        JPH::Quat jt_q = JPH::Quat::sIdentity();
+        if (qpos != nullptr) {
+            if (jr.type == JointType::Prismatic) {
+                jt_p = JPH::Vec3(qpos[jr.qpos_offset], 0.0f, 0.0f);
+            } else if (jr.type == JointType::Revolute || jr.type == JointType::Continuous) {
+                jt_q = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), qpos[jr.qpos_offset] - jr.zero_offset);
+            } else if (jr.type == JointType::Spherical) {
+                jt_q = JPH::Quat(qpos[jr.qpos_offset], qpos[jr.qpos_offset + 1], qpos[jr.qpos_offset + 2], qpos[jr.qpos_offset + 3]).Normalized();
+            }
+            const JPH::Quat q_j_w = q_com[p] * q1_c * jt_q;
+            q_com[c] = (q_j_w * q2_c.Conjugated()).Normalized();
+            const JPH::Vec3 p_j_w = p_com[p] + q_com[p] * t1 + (q_com[p] * q1_c) * jt_p;
+            p_com[c] = p_j_w - q_com[c] * t2;
+        }
+
+        const JPH::Vec3 p_j_w = p_com[p] + q_com[p] * t1;
+        const JPH::Vec3 ax = (q_com[p] * q1_c).RotateAxisX();
+        const JPH::Vec3 r_pj = p_j_w - p_com[p];
+        const JPH::Vec3 r_jc = p_com[c] - p_j_w;
+        j_axis_w[ji] = ax;
+        j_r_pj[ji] = r_pj;
+        j_r_jc[ji] = r_jc;
+
+        const JPH::Vec3 a_j = a[p] + alpha[p].Cross(r_pj) + w[p].Cross(w[p].Cross(r_pj));
+        const float dq = (jr.is_actuated && qvel != nullptr) ? qvel[jr.qvel_offset] : 0.0f;
+        const float ddq = (jr.is_actuated && qacc != nullptr) ? qacc[jr.qvel_offset] : 0.0f;
+
+        if (jr.type == JointType::Prismatic) {
+            w[c] = w[p];
+            alpha[c] = alpha[p];
+            a[c] = a_j + ax * ddq + 2.0f * w[p].Cross(ax * dq) + alpha[c].Cross(r_jc) + w[c].Cross(w[c].Cross(r_jc));
+        } else {
+            w[c] = w[p] + ax * dq;
+            alpha[c] = alpha[p] + ax * ddq + w[p].Cross(ax * dq);
+            a[c] = a_j + alpha[c].Cross(r_jc) + w[c].Cross(w[c].Cross(r_jc));
+        }
+    }
+
+    // RNEA backward wrench recursion
+    std::vector<JPH::Vec3> f_net(n_links, JPH::Vec3::sZero());
+    std::vector<JPH::Vec3> tau_net(n_links, JPH::Vec3::sZero());
+    for (uint32_t li = 0; li < n_links; ++li) {
+        if (link_mass[li] <= 0.0f) continue;
+        f_net[li] = link_mass[li] * a[li];
+        const JPH::Quat qi = q_com[li] * link_i_rot[li];
+        const JPH::Quat qi_inv = qi.Conjugated();
+        const JPH::Vec3 w_loc = qi_inv * w[li];
+        const JPH::Vec3 al_loc = qi_inv * alpha[li];
+        const JPH::Vec3 Iw_loc = link_i_diag[li] * w_loc;
+        const JPH::Vec3 Ial_loc = link_i_diag[li] * al_loc;
+        tau_net[li] = qi * (Ial_loc + w_loc.Cross(Iw_loc));
+    }
+
+    for (auto it = joint_order.rbegin(); it != joint_order.rend(); ++it) {
+        const uint32_t ji = *it;
+        const auto& jr = art.joints[ji];
+        const uint32_t p = jr.parent_link_idx;
+        const uint32_t c = jr.child_link_idx;
+        const JPH::Vec3 f_j = f_net[c];
+        const JPH::Vec3 tau_j = tau_net[c] + j_r_jc[ji].Cross(f_j);
+
+        if (jr.is_actuated) {
+            tau[jr.qvel_offset] = (jr.type == JointType::Prismatic)
+                ? f_j.Dot(j_axis_w[ji])
+                : tau_j.Dot(j_axis_w[ji]);
+        }
+        f_net[p] += f_j;
+        tau_net[p] += tau_j + j_r_pj[ji].Cross(f_j);
+    }
+
     return tau;
 }
 

@@ -10,7 +10,9 @@ This document tracks **Phase 5 (PyBullet Parity & Ecosystem)** progress and item
   - [x] `MotorMode.Torque` for raw torque/force control (beyond `Off`, `Position`, and `Velocity`).
   - [x] `apply_external_force` / `apply_external_torque` on `World` and `VecWorld`.
   - [x] `calculate_jacobian` (`(6, nv)` spatial Jacobian `[J_lin; J_ang]`).
-  - [x] `calculate_mass_matrix` (`(nv, nv)` CRBA-equivalent) and `calculate_inverse_dynamics` (`nv`).
+  - [x] `calculate_mass_matrix` (`(nv, nv)` CRBA-equivalent) and full RNEA `calculate_inverse_dynamics` (`M(q)qdd + C(q,qd)qd + g(q)`).
+  - [x] Named keyframes (`save_keyframe`, `load_keyframe`, `list_keyframes`) & kinematic mocap bodies (`BodyDesc.is_kinematic`, `set_mocap_pose`, MJCF `<body mocap="true">`).
+  - [x] Per-pair contact friction & restitution overrides (`set_contact_pair_properties`, `clear_contact_pair_properties`).
 - **Domain Randomization & Runtime Scene Mutation:**
   - [x] `change_dynamics` to randomize mass, friction, restitution, and damping per environment at runtime without rebuilding the world.
   - [x] Runtime `add_constraint` / `remove_constraint` (`Fixed`, `Point`, `Hinge`, `Slider`).
@@ -26,7 +28,7 @@ This document tracks **Phase 5 (PyBullet Parity & Ecosystem)** progress and item
 
 ## 2. Offscreen Headless Camera (`joltsim.camera`)
 
-- [x] `get_camera_image()` returning **RGB**, **depth**, and **per-body segmentation masks** for both `World` `(H, W, ...)` and batched `VecWorld` `(N, H, W, ...)`.
+- [x] `get_camera_image()` returning **RGB**, **depth**, **per-body segmentation masks**, and optional **2D optical flow** (`return_flow=True`) for both `World` `(H, W, ...)` and batched `VecWorld` `(N, H, W, ...)`, with `body_idx`/`site_idx` mounting.
 - [x] Optional zero-copy / pinned-memory PyTorch CUDA tensor output (`as_torch=True, device="cuda"`).
 
 ---

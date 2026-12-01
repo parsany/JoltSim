@@ -303,6 +303,7 @@ NB_MODULE(_core, m) {
         .def(nb::init<>())
         .def_rw("name", &joltsim::BodyDesc::name)
         .def_rw("is_static", &joltsim::BodyDesc::is_static)
+        .def_rw("is_kinematic", &joltsim::BodyDesc::is_kinematic)
         .def_prop_rw("pos",
             [](const joltsim::BodyDesc& b) { return vec3_to_arr(b.pos); },
             [](joltsim::BodyDesc& b, const std::array<float, 3>& a) { arr_to_vec3(a, b.pos); })
@@ -442,6 +443,20 @@ NB_MODULE(_core, m) {
                 np.attr("array")(std::vector<float>(p.begin(), p.end()), np.attr("float32")),
                 np.attr("array")(std::vector<float>(q.begin(), q.end()), np.attr("float32")));
         }, nb::arg("site_idx"))
+        .def("save_keyframe", &joltsim::World::save_keyframe, nb::arg("name"))
+        .def("load_keyframe", &joltsim::World::load_keyframe, nb::arg("name"))
+        .def("list_keyframes", &joltsim::World::list_keyframes)
+        .def("set_mocap_pose", [](joltsim::World& w,
+                                  uint32_t body_idx,
+                                  const std::array<float, 3>& pos,
+                                  const std::array<float, 4>& quat,
+                                  float dt) {
+            w.set_mocap_pose(body_idx, pos.data(), quat.data(), dt);
+        }, nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat"), nb::arg("dt") = 0.0f)
+        .def("set_contact_pair_properties", &joltsim::World::set_contact_pair_properties,
+             nb::arg("body1"), nb::arg("body2"), nb::arg("friction") = -1.0f, nb::arg("restitution") = -1.0f)
+        .def("clear_contact_pair_properties", &joltsim::World::clear_contact_pair_properties,
+             nb::arg("body1"), nb::arg("body2"))
         .def("apply_external_force", [](joltsim::World& w,
                                         uint32_t body_idx,
                                         const std::array<float, 3>& force,
@@ -656,6 +671,21 @@ NB_MODULE(_core, m) {
                 np.attr("array")(std::vector<float>(p.begin(), p.end()), np.attr("float32")),
                 np.attr("array")(std::vector<float>(q.begin(), q.end()), np.attr("float32")));
         }, nb::arg("env_idx"), nb::arg("site_idx"))
+        .def("save_keyframe", &joltsim::VecWorld::save_keyframe, nb::arg("name"))
+        .def("load_keyframe", &joltsim::VecWorld::load_keyframe, nb::arg("name"))
+        .def("list_keyframes", &joltsim::VecWorld::list_keyframes)
+        .def("set_mocap_pose", [](joltsim::VecWorld& vw,
+                                  uint32_t env_idx,
+                                  uint32_t body_idx,
+                                  const std::array<float, 3>& pos,
+                                  const std::array<float, 4>& quat,
+                                  float dt) {
+            vw.set_mocap_pose(env_idx, body_idx, pos.data(), quat.data(), dt);
+        }, nb::arg("env_idx"), nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat"), nb::arg("dt") = 0.0f)
+        .def("set_contact_pair_properties", &joltsim::VecWorld::set_contact_pair_properties,
+             nb::arg("body1"), nb::arg("body2"), nb::arg("friction") = -1.0f, nb::arg("restitution") = -1.0f)
+        .def("clear_contact_pair_properties", &joltsim::VecWorld::clear_contact_pair_properties,
+             nb::arg("body1"), nb::arg("body2"))
         .def("change_dynamics", &joltsim::VecWorld::change_dynamics,
              nb::arg("env_idx"),
              nb::arg("body_idx"),

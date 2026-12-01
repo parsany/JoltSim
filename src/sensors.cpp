@@ -19,10 +19,48 @@ void WorldStepListener::OnStep(const JPH::PhysicsStepListenerContext&) {
     }
 }
 
+void WorldContactListener::set_pair_override(uint32_t body1, uint32_t body2, float friction, float restitution) {
+    const uint32_t lo = std::min(body1, body2);
+    const uint32_t hi = std::max(body1, body2);
+    const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+    pair_overrides_[key] = ContactPairOverride{friction, restitution};
+}
+
+void WorldContactListener::clear_pair_override(uint32_t body1, uint32_t body2) {
+    const uint32_t lo = std::min(body1, body2);
+    const uint32_t hi = std::max(body1, body2);
+    const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+    pair_overrides_.erase(key);
+}
+
+void WorldContactListener::apply_pair_override(const JPH::Body& inBody1,
+                                               const JPH::Body& inBody2,
+                                               JPH::ContactSettings& ioSettings) const {
+    if (pair_overrides_.empty()) {
+        return;
+    }
+    const uint32_t b1 = static_cast<uint32_t>(inBody1.GetUserData());
+    const uint32_t b2 = static_cast<uint32_t>(inBody2.GetUserData());
+    const uint32_t lo = std::min(b1, b2);
+    const uint32_t hi = std::max(b1, b2);
+    const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
+    auto it = pair_overrides_.find(key);
+    if (it == pair_overrides_.end()) {
+        return;
+    }
+    if (it->second.friction >= 0.0f) {
+        ioSettings.mCombinedFriction = it->second.friction;
+    }
+    if (it->second.restitution >= 0.0f) {
+        ioSettings.mCombinedRestitution = it->second.restitution;
+    }
+}
+
 void WorldContactListener::OnContactAdded(const JPH::Body& inBody1,
                                           const JPH::Body& inBody2,
                                           const JPH::ContactManifold& inManifold,
                                           JPH::ContactSettings& ioSettings) {
+    apply_pair_override(inBody1, inBody2, ioSettings);
     record_contact(inBody1, inBody2, inManifold, ioSettings, false);
 }
 
@@ -30,6 +68,7 @@ void WorldContactListener::OnContactPersisted(const JPH::Body& inBody1,
                                               const JPH::Body& inBody2,
                                               const JPH::ContactManifold& inManifold,
                                               JPH::ContactSettings& ioSettings) {
+    apply_pair_override(inBody1, inBody2, ioSettings);
     record_contact(inBody1, inBody2, inManifold, ioSettings, true);
 }
 

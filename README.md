@@ -90,6 +90,17 @@ python examples/viewer_demo.py --no-browser --port 8765
 | `a1` (12 DoF) | 32 | 37,958 | — | 12,500 | 3.04x |
 | `clutter` (Panda + 100 objs) | 64 | 10,869 | — | 1,676 | **6.48x** |
 
+## Benchmarks vs. MuJoCo 4.0.1 CPU (16-core `x86_64`, `benchmarks/bench_mujoco.py`)
+
+| Benchmark | Envs | JoltSim | MuJoCo 4.0.1 CPU | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 100-Object Clutter (`dt=1/60s`, 4 substeps) | 1 | 987.1 steps/s | 867.2 steps/s | 1.14x |
+| 100-Object Clutter (`dt=1/60s`, 4 substeps) | 16 | 5,800.3 steps/s | 3,955.1 steps/s | 1.47x |
+| 100-Object Clutter (`dt=1/60s`, 4 substeps) | 64 | 6,354.1 steps/s | 4,515.9 steps/s | 1.41x |
+| Batched Raycast / LiDAR (4,096 rays/env) | 1 | 4.98 Mrays/s | 1.17 Mrays/s | **4.24x** |
+| Batched Raycast / LiDAR (4,096 rays/env) | 16 | 32.75 Mrays/s | 7.13 Mrays/s | **4.59x** |
+| Batched Raycast / LiDAR (4,096 rays/env) | 64 | 39.28 Mrays/s | 8.46 Mrays/s | **4.64x** |
+
 - **Stability:** Franka Panda steady-state joint anchor separation is **0.037–0.046 mm** across 0x–20x payloads; Unitree A1 10s stand+trot steady separation is **0.390 mm**.
 - **CUDA PPO (`PandaReach-v0`, 32 envs, RTX 3070 Ti):** **8,594 SPS** end-to-end (`examples/train_ppo.py`).
 

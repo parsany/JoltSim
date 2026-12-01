@@ -107,6 +107,14 @@ public:
     uint32_t add_site(const SiteDesc& desc);
     std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t env_idx, uint32_t site_idx) const;
 
+    // Phase 7: Keyframes, Mocap, Per-Pair Contact Overrides
+    void save_keyframe(const std::string& name);
+    void load_keyframe(const std::string& name);
+    std::vector<std::string> list_keyframes() const { return worlds_[0]->list_keyframes(); }
+    void set_mocap_pose(uint32_t env_idx, uint32_t body_idx, const float pos[3], const float quat[4], float dt = 0.0f);
+    void set_contact_pair_properties(uint32_t body1, uint32_t body2, float friction = -1.0f, float restitution = -1.0f);
+    void clear_contact_pair_properties(uint32_t body1, uint32_t body2);
+
     // Contiguous (N, D) 64-byte aligned buffers
     float* qpos_data() { return qpos_.data(); }
     float* qvel_data() { return qvel_.data(); }

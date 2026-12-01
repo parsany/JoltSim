@@ -95,6 +95,7 @@ struct ShapeDesc {
 struct BodyDesc {
     std::string name;
     bool is_static = false;
+    bool is_kinematic = false;
     float pos[3] = {0.0f, 0.0f, 0.0f};
     float quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // x, y, z, w
     float mass = 1.0f;

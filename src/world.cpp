@@ -334,7 +334,9 @@ uint32_t World::add_body(const BodyDesc& desc) {
         throw std::runtime_error("Failed to build body shape '" + desc.name + "': " + err);
     }
 
-    const JPH::EMotionType motion = desc.is_static ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic;
+    const JPH::EMotionType motion = desc.is_static
+        ? JPH::EMotionType::Static
+        : (desc.is_kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic);
     const JPH::ObjectLayer layer = desc.is_static ? Layers::NON_MOVING : Layers::MOVING;
 
     JPH::BodyCreationSettings bcs(
@@ -457,7 +459,9 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
             throw std::runtime_error("Failed to build link shape '" + link_desc.name + "': " + err);
         }
 
-        const JPH::EMotionType motion = link_desc.is_static ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic;
+        const JPH::EMotionType motion = link_desc.is_static
+            ? JPH::EMotionType::Static
+            : (link_desc.is_kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic);
         const JPH::ObjectLayer layer = link_desc.is_static ? Layers::NON_MOVING : Layers::MOVING;
         const JPH::RVec3 pos(link_desc.pos[0], link_desc.pos[1], link_desc.pos[2]);
         const JPH::Quat rot = to_jph_quat(link_desc.quat);
@@ -1628,6 +1632,61 @@ std::pair<std::array<float, 3>, std::array<float, 4>> World::get_site_pose(uint3
         {wp.GetX(), wp.GetY(), wp.GetZ()},
         {wq.GetX(), wq.GetY(), wq.GetZ(), wq.GetW()},
     };
+}
+
+void World::save_keyframe(const std::string& name) {
+    keyframes_[name] = save_state();
+}
+
+void World::load_keyframe(const std::string& name) {
+    auto it = keyframes_.find(name);
+    if (it == keyframes_.end()) {
+        throw std::out_of_range("Unknown keyframe '" + name + "'");
+    }
+    load_state(it->second);
+}
+
+std::vector<std::string> World::list_keyframes() const {
+    std::vector<std::string> names;
+    names.reserve(keyframes_.size());
+    for (const auto& kv : keyframes_) {
+        names.push_back(kv.first);
+    }
+    return names;
+}
+
+void World::set_mocap_pose(uint32_t body_idx, const float pos[3], const float quat[4], float dt) {
+    if (body_idx >= body_ids_.size()) {
+        throw std::out_of_range("body_idx out of range");
+    }
+    JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
+    const JPH::RVec3 p(pos[0], pos[1], pos[2]);
+    const JPH::Quat q = to_jph_quat(quat);
+    if (dt > 0.0f) {
+        bi.MoveKinematic(body_ids_[body_idx], p, q, dt);
+    } else {
+        bi.SetPositionAndRotation(body_ids_[body_idx], p, q, JPH::EActivation::Activate);
+        bi.SetLinearAndAngularVelocity(body_ids_[body_idx], JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    }
+    sync_buffers(last_substep_dt_);
+}
+
+void World::set_contact_pair_properties(uint32_t body1, uint32_t body2, float friction, float restitution) {
+    if (body1 >= body_ids_.size() || body2 >= body_ids_.size()) {
+        throw std::out_of_range("body_idx out of range");
+    }
+    if (contact_listener_) {
+        contact_listener_->set_pair_override(body1, body2, friction, restitution);
+    }
+}
+
+void World::clear_contact_pair_properties(uint32_t body1, uint32_t body2) {
+    if (body1 >= body_ids_.size() || body2 >= body_ids_.size()) {
+        throw std::out_of_range("body_idx out of range");
+    }
+    if (contact_listener_) {
+        contact_listener_->clear_pair_override(body1, body2);
+    }
 }
 
 } // namespace joltsim

@@ -377,6 +377,7 @@ def load_mjcf(
         bd.inertia_scale = float(inertia_scale)
         bd.min_inertia_diag = float(min_inertia_diag)
         bd.friction = body_friction
+        bd.is_kinematic = b_el.attrib.get("mocap", "false").lower() == "true"
         bd.collision_shapes = shapes
 
         # Collect non-free joints on this body

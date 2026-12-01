@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <unordered_map>
 
 namespace JPH {
 class PhysicsSystem;
@@ -40,6 +41,13 @@ public:
 
     void set_env_id(uint32_t env_id) { env_id_ = env_id; }
 
+    struct ContactPairOverride {
+        float friction = -1.0f;
+        float restitution = -1.0f;
+    };
+    void set_pair_override(uint32_t body1, uint32_t body2, float friction, float restitution);
+    void clear_pair_override(uint32_t body1, uint32_t body2);
+
     void OnContactAdded(const JPH::Body& inBody1,
                         const JPH::Body& inBody2,
                         const JPH::ContactManifold& inManifold,
@@ -51,6 +59,9 @@ public:
                             JPH::ContactSettings& ioSettings) override;
 
 private:
+    void apply_pair_override(const JPH::Body& inBody1,
+                             const JPH::Body& inBody2,
+                             JPH::ContactSettings& ioSettings) const;
     void record_contact(const JPH::Body& inBody1,
                         const JPH::Body& inBody2,
                         const JPH::ContactManifold& inManifold,
@@ -61,6 +72,7 @@ private:
     AlignedBuffer<ContactEvent, 64>* buffer_ = nullptr;
     std::atomic<uint32_t>* contact_count_ = nullptr;
     uint32_t max_contacts_ = 0;
+    std::unordered_map<uint64_t, ContactPairOverride> pair_overrides_;
 };
 
 void cast_ray_batch(const JPH::PhysicsSystem& sys,

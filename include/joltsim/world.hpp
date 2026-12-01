@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace joltsim {
@@ -126,6 +127,14 @@ public:
     std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t site_idx) const;
     const std::vector<SiteDesc>& sites() const { return sites_; }
 
+    // Phase 7: Keyframes, Kinematic Mocap, and Per-Pair Contact Overrides
+    void save_keyframe(const std::string& name);
+    void load_keyframe(const std::string& name);
+    std::vector<std::string> list_keyframes() const;
+    void set_mocap_pose(uint32_t body_idx, const float pos[3], const float quat[4], float dt = 0.0f);
+    void set_contact_pair_properties(uint32_t body1, uint32_t body2, float friction = -1.0f, float restitution = -1.0f);
+    void clear_contact_pair_properties(uint32_t body1, uint32_t body2);
+
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
     uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
     uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
@@ -232,6 +241,7 @@ private:
     std::vector<SceneJointMeta> scene_joints_;
     std::vector<SceneSoftBodyMeta> scene_soft_bodies_;
     std::vector<SiteDesc> sites_;
+    std::unordered_map<std::string, std::string> keyframes_;
     std::vector<JPH::Ref<JPH::Constraint>> runtime_constraints_;
 
     JPH::Ref<JPH::GroupFilterTable> world_group_filter_;

@@ -451,4 +451,40 @@ std::pair<std::array<float, 3>, std::array<float, 4>> VecWorld::get_site_pose(ui
     return worlds_[env_idx]->get_site_pose(site_idx);
 }
 
+void VecWorld::save_keyframe(const std::string& name) {
+    for (auto& w : worlds_) {
+        w->save_keyframe(name);
+    }
+}
+
+void VecWorld::load_keyframe(const std::string& name) {
+    for (auto& w : worlds_) {
+        w->load_keyframe(name);
+    }
+    for (uint32_t env = 0; env < num_envs_; ++env) {
+        gather_world_state(env);
+    }
+    gather_contacts();
+}
+
+void VecWorld::set_mocap_pose(uint32_t env_idx, uint32_t body_idx, const float pos[3], const float quat[4], float dt) {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    worlds_[env_idx]->set_mocap_pose(body_idx, pos, quat, dt);
+    gather_world_state(env_idx);
+}
+
+void VecWorld::set_contact_pair_properties(uint32_t body1, uint32_t body2, float friction, float restitution) {
+    for (auto& w : worlds_) {
+        w->set_contact_pair_properties(body1, body2, friction, restitution);
+    }
+}
+
+void VecWorld::clear_contact_pair_properties(uint32_t body1, uint32_t body2) {
+    for (auto& w : worlds_) {
+        w->clear_contact_pair_properties(body1, body2);
+    }
+}
+
 } // namespace joltsim

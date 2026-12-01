@@ -1,0 +1,46 @@
+{
+  "cpu": "x86_64",
+  "cores": 16,
+  "mujoco_version": "4.0.1",
+  "joltsim_version": "0.2.0",
+  "clutter_100": [
+    {
+      "envs": 1,
+      "joltsim_sps": 987.1439115258792,
+      "mujoco_sps": 867.2378564035986,
+      "speedup": 1.138262016858358
+    },
+    {
+      "envs": 16,
+      "joltsim_sps": 5800.321447290773,
+      "mujoco_sps": 3955.140147845565,
+      "speedup": 1.4665274125495429
+    },
+    {
+      "envs": 64,
+      "joltsim_sps": 6354.13014448805,
+      "mujoco_sps": 4515.901085549082,
+      "speedup": 1.40705698023841
+    }
+  ],
+  "raycast_4096": [
+    {
+      "envs": 1,
+      "joltsim_mrays_s": 4.980962653618085,
+      "mujoco_mrays_s": 1.1740413551782205,
+      "speedup": 4.242578535797804
+    },
+    {
+      "envs": 16,
+      "joltsim_mrays_s": 32.75047890325605,
+      "mujoco_mrays_s": 7.130659338607631,
+      "speedup": 4.592910325407731
+    },
+    {
+      "envs": 64,
+      "joltsim_mrays_s": 39.28415424581513,
+      "mujoco_mrays_s": 8.464736863764362,
+      "speedup": 4.64091853982866
+    }
+  ]
+}
