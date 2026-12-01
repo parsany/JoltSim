@@ -1,3 +1,5 @@
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
+
 from joltsim._core import (
     CONTACT_DTYPE,
     RAY_HIT_DTYPE,
@@ -25,7 +27,13 @@ from joltsim.sdf import SdfModel, load_sdf
 from joltsim.torch_bridge import to_torch
 from joltsim.urdf import UrdfModel, load_urdf
 
+try:
+    __version__ = _pkg_version("joltsim")
+except PackageNotFoundError:
+    __version__ = "0.2.0"
+
 __all__ = [
+    "__version__",
     "CONTACT_DTYPE",
     "RAY_HIT_DTYPE",
     "ArticulationDesc",

@@ -1463,6 +1463,21 @@ std::vector<uint32_t> World::get_overlapping_objects(const float aabb_min[3], co
     return out;
 }
 
+std::pair<std::array<float, 3>, std::array<float, 3>> World::get_aabb(uint32_t body_idx) const {
+    if (body_idx >= body_ids_.size()) {
+        throw std::out_of_range("body_idx out of range");
+    }
+    const JPH::BodyLockRead lock(physics_system_->GetBodyLockInterface(), body_ids_[body_idx]);
+    if (!lock.Succeeded()) {
+        throw std::runtime_error("Failed to lock body for get_aabb");
+    }
+    const JPH::AABox& bounds = lock.GetBody().GetWorldSpaceBounds();
+    return {
+        {bounds.mMin.GetX(), bounds.mMin.GetY(), bounds.mMin.GetZ()},
+        {bounds.mMax.GetX(), bounds.mMax.GetY(), bounds.mMax.GetZ()}
+    };
+}
+
 std::vector<float> World::calculate_jacobian(uint32_t art_idx,
                                              uint32_t link_idx,
                                              const float* local_point) const {

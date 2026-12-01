@@ -106,6 +106,7 @@ public:
     int32_t site_id(const std::string& name) const { return worlds_[0]->site_id(name); }
     uint32_t add_site(const SiteDesc& desc);
     std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t env_idx, uint32_t site_idx) const;
+    std::pair<std::array<float, 3>, std::array<float, 3>> get_aabb(uint32_t env_idx, uint32_t body_idx) const;
 
     // Phase 7: Keyframes, Mocap, Per-Pair Contact Overrides
     void save_keyframe(const std::string& name);

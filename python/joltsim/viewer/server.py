@@ -81,68 +81,104 @@ class ViewerServer:
         self._pick_phase = 0
         self._pick_phase_applied = 0
         self._pick_timer = 0.0
+        self._pick_step_count = 0
+        self._pick_target = np.array([0.45, 0.0, 0.022], dtype=np.float32)
+        self._pick_quat = np.array([0.9239, -0.3827, 0.0, 0.0], dtype=np.float32)
+        self._debug_lines: dict[int, tuple[float, float, float, float, float, float, float, Optional[float]]] = {}
+        self._next_debug_line_id = 0
+
+    def add_debug_line(
+        self,
+        line_from: tuple[float, float, float] | list[float] | np.ndarray,
+        line_to: tuple[float, float, float] | list[float] | np.ndarray,
+        color: tuple[float, float, float] = (1.0, 0.0, 0.0),
+        width: float = 1.0,
+        life_time: float = 0.0,
+        replace_item_unique_id: int = -1,
+    ) -> int:
+        """Add or replace a 3D debug line segment rendered in JoltSim Studio."""
+        del color, width  # Reserved for per-line styling in future protocol versions
+        with self._lock:
+            if replace_item_unique_id >= 0 and replace_item_unique_id in self._debug_lines:
+                line_id = int(replace_item_unique_id)
+            else:
+                line_id = self._next_debug_line_id
+                self._next_debug_line_id += 1
+            expires_at = (self.sim_time + float(life_time)) if life_time > 0.0 else None
+            self._debug_lines[line_id] = (
+                float(line_from[0]), float(line_from[1]), float(line_from[2]),
+                float(line_to[0]), float(line_to[1]), float(line_to[2]),
+                -2.0,
+                expires_at,
+            )
+            return line_id
+
+    def remove_debug_line(self, line_id: int) -> None:
+        """Remove a debug line by ID."""
+        with self._lock:
+            self._debug_lines.pop(int(line_id), None)
+
+    def clear_debug_lines(self) -> None:
+        """Remove all debug lines."""
+        with self._lock:
+            self._debug_lines.clear()
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self._actual_port}"
 
     def _step_pick_demo(self) -> None:
-        """Simple 4-phase pick-and-lift animation using calculate_ik."""
+        """Closed-loop 4-phase pick-and-lift animation using finger-midpoint IK servoing."""
         self._pick_timer += self.dt
+        self._pick_step_count += 1
+
+        meta = self.world.get_scene_metadata()
+        art0_links = [b for b in meta["bodies"] if b["art_idx"] == 0]
+        if len(art0_links) < 3:
+            self._pick_phase = 0
+            return
+
+        ee_link = art0_links[-3]["link_idx"]
+        ee_body = art0_links[-3]["body_idx"]
+        lf_body = art0_links[-2]["body_idx"]
+        rf_body = art0_links[-1]["body_idx"]
+
         if self._pick_phase_applied != self._pick_phase:
-            meta = self.world.get_scene_metadata()
-            art0_links = [b for b in meta["bodies"] if b["art_idx"] == 0]
-            if not art0_links:
-                self._pick_phase = 0
-                return
-            ee_link = art0_links[-3]["link_idx"] if len(art0_links) >= 3 else art0_links[-1]["link_idx"]
-
-            target_xy = [0.45, 0.0]
-            target_z = 0.022
-            for b in meta["bodies"]:
-                if b["art_idx"] < 0 and not b["is_static"]:
-                    bp = self.world.body_pos[b["body_idx"]]
-                    target_xy = [float(bp[0]), float(bp[1])]
-                    target_z = float(bp[2])
-                    break
-
-            down_quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
-
-            if self._pick_phase == 1:  # Approach above object, fingers open
-                q = np.asarray(
-                    self.world.calculate_ik(
-                        0, ee_link, np.array([target_xy[0], target_xy[1], target_z + 0.32], dtype=np.float32), down_quat
-                    ),
-                    dtype=np.float32,
-                )
-                self.world.ctrl[:7] = q[:7]
-                self.world.ctrl[7:9] = 0.04
-            elif self._pick_phase == 2:  # Descend to grasp (panda_link7 is ~0.193m above finger pads)
-                q = np.asarray(
-                    self.world.calculate_ik(
-                        0, ee_link, np.array([target_xy[0], target_xy[1], target_z + 0.193], dtype=np.float32), down_quat
-                    ),
-                    dtype=np.float32,
-                )
-                self.world.ctrl[:7] = q[:7]
-                self.world.ctrl[7:9] = 0.04
-            elif self._pick_phase == 3:  # Close fingers
-                self.world.ctrl[7:9] = 0.0
-            elif self._pick_phase == 4:  # Lift up
-                q = np.asarray(
-                    self.world.calculate_ik(
-                        0, ee_link, np.array([target_xy[0], target_xy[1], 0.45], dtype=np.float32), down_quat
-                    ),
-                    dtype=np.float32,
-                )
-                self.world.ctrl[:7] = q[:7]
-                self.world.ctrl[7:9] = 0.0
+            if self._pick_phase == 1:
+                for b in meta["bodies"]:
+                    if b["art_idx"] < 0 and not b["is_static"]:
+                        self._pick_target = np.array(self.world.body_pos[b["body_idx"]], dtype=np.float32)
+                        break
+                self._pick_quat = np.array(self.world.body_quat[ee_body], dtype=np.float32)
+            self._pick_step_count = 0
             self._pick_phase_applied = self._pick_phase
 
-        if self._pick_phase == 1 and self._pick_timer >= 1.4:
+        if self._pick_phase in (1, 2, 4) and (self._pick_step_count % 2 == 0):
+            if self._pick_phase == 1:
+                goal_finger = self._pick_target + np.array([0.0, 0.0, 0.14], dtype=np.float32)
+                self.world.ctrl[7:9] = 0.04
+            elif self._pick_phase == 2:
+                goal_finger = self._pick_target + np.array([0.0, 0.0, 0.045], dtype=np.float32)
+                self.world.ctrl[7:9] = 0.04
+            else:
+                goal_finger = self._pick_target + np.array([0.0, 0.0, 0.28], dtype=np.float32)
+                self.world.ctrl[7:9] = -0.02
+
+            f_mid = 0.5 * (self.world.body_pos[lf_body] + self.world.body_pos[rf_body])
+            err = goal_finger - f_mid
+            l7_target = np.asarray(self.world.body_pos[ee_body], dtype=np.float32) + 1.8 * err
+            q = np.asarray(
+                self.world.calculate_ik(0, ee_link, l7_target, self._pick_quat),
+                dtype=np.float32,
+            )
+            self.world.ctrl[:7] = q[:7]
+        elif self._pick_phase == 3:
+            self.world.ctrl[7:9] = -0.02
+
+        if self._pick_phase == 1 and self._pick_timer >= 1.2:
             self._pick_phase = 2
             self._pick_timer = 0.0
-        elif self._pick_phase == 2 and self._pick_timer >= 1.4:
+        elif self._pick_phase == 2 and self._pick_timer >= 1.2:
             self._pick_phase = 3
             self._pick_timer = 0.0
         elif self._pick_phase == 3 and self._pick_timer >= 0.9:
@@ -210,15 +246,27 @@ class ViewerServer:
                     ]).astype(np.float32, copy=False)
 
             rays_arr = np.empty((0, 7), dtype=np.float32)
-            if self.show_rays and self.ray_provider is not None and not self.is_vec:
-                starts, dirs = self.ray_provider()
-                if starts.shape[0] > 0:
-                    hits = self.world.raycast_batch(starts, dirs, 10.0)
-                    rays_arr = np.column_stack([
-                        starts[:, 0], starts[:, 1], starts[:, 2],
-                        hits["px"], hits["py"], hits["pz"],
-                        hits["body_idx"].astype(np.float32),
-                    ]).astype(np.float32, copy=False)
+            if self.show_rays:
+                ray_parts = []
+                if self.ray_provider is not None and not self.is_vec:
+                    starts, dirs = self.ray_provider()
+                    if starts.shape[0] > 0:
+                        hits = self.world.raycast_batch(starts, dirs, 10.0)
+                        ray_parts.append(np.column_stack([
+                            starts[:, 0], starts[:, 1], starts[:, 2],
+                            hits["px"], hits["py"], hits["pz"],
+                            hits["body_idx"].astype(np.float32),
+                        ]).astype(np.float32, copy=False))
+                if self._debug_lines:
+                    expired = [lid for lid, item in self._debug_lines.items()
+                               if item[7] is not None and self.sim_time >= item[7]]
+                    for lid in expired:
+                        del self._debug_lines[lid]
+                    if self._debug_lines:
+                        dbg = np.array([item[:7] for item in self._debug_lines.values()], dtype=np.float32)
+                        ray_parts.append(dbg)
+                if ray_parts:
+                    rays_arr = np.vstack(ray_parts) if len(ray_parts) > 1 else ray_parts[0]
 
             soft_chunks = []
             num_soft_verts = 0

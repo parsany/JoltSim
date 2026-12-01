@@ -451,6 +451,13 @@ std::pair<std::array<float, 3>, std::array<float, 4>> VecWorld::get_site_pose(ui
     return worlds_[env_idx]->get_site_pose(site_idx);
 }
 
+std::pair<std::array<float, 3>, std::array<float, 3>> VecWorld::get_aabb(uint32_t env_idx, uint32_t body_idx) const {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    return worlds_[env_idx]->get_aabb(body_idx);
+}
+
 void VecWorld::save_keyframe(const std::string& name) {
     for (auto& w : worlds_) {
         w->save_keyframe(name);

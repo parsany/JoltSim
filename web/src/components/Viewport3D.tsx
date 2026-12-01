@@ -181,8 +181,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }}
         onPointerMissed={() => onSelectBody(null)}
       >
-        <color attach="background" args={["#181A20"]} />
-        <ambientLight intensity={0.45} />
+        <color attach="background" args={["#F8FAFC"]} />
+        <ambientLight intensity={0.55} />
         <directionalLight
           position={[4, -4, 7]}
           intensity={1.3}
@@ -196,7 +196,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           shadow-camera-top={4}
           shadow-camera-bottom={-4}
         />
-        <hemisphereLight args={["#93c5fd", "#1e293b", 0.35]} />
+        <hemisphereLight args={["#FFFFFF", "#CBD5E1", 0.55]} />
 
         <Grid
           rotation={[Math.PI / 2, 0, 0]}
@@ -204,10 +204,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           args={[20, 20]}
           cellSize={0.5}
           cellThickness={0.6}
-          cellColor="#23253A"
+          cellColor="#CBD5E1"
           sectionSize={2}
           sectionThickness={1.2}
-          sectionColor="#3A3D4D"
+          sectionColor="#94A3B8"
           fadeDistance={18}
         />
 

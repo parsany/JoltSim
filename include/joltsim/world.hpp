@@ -103,6 +103,7 @@ public:
 
     std::vector<ClosestPointResult> get_closest_points(uint32_t body1, uint32_t body2, float max_dist) const;
     std::vector<uint32_t> get_overlapping_objects(const float aabb_min[3], const float aabb_max[3]) const;
+    std::pair<std::array<float, 3>, std::array<float, 3>> get_aabb(uint32_t body_idx) const;
 
     std::vector<float> calculate_jacobian(uint32_t art_idx,
                                           uint32_t link_idx,

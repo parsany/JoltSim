@@ -492,6 +492,13 @@ NB_MODULE(_core, m) {
                                            const std::array<float, 3>& aabb_max) {
             return w.get_overlapping_objects(aabb_min.data(), aabb_max.data());
         }, nb::arg("aabb_min"), nb::arg("aabb_max"))
+        .def("get_aabb", [](const joltsim::World& w, uint32_t body_idx) {
+            auto [bmin, bmax] = w.get_aabb(body_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            return nb::make_tuple(
+                np.attr("array")(std::vector<float>(bmin.begin(), bmin.end()), np.attr("float32")),
+                np.attr("array")(std::vector<float>(bmax.begin(), bmax.end()), np.attr("float32")));
+        }, nb::arg("body_idx"))
         .def("calculate_jacobian", [](const joltsim::World& w,
                                       uint32_t art_idx,
                                       uint32_t link_idx,
@@ -671,6 +678,13 @@ NB_MODULE(_core, m) {
                 np.attr("array")(std::vector<float>(p.begin(), p.end()), np.attr("float32")),
                 np.attr("array")(std::vector<float>(q.begin(), q.end()), np.attr("float32")));
         }, nb::arg("env_idx"), nb::arg("site_idx"))
+        .def("get_aabb", [](const joltsim::VecWorld& vw, uint32_t env_idx, uint32_t body_idx) {
+            auto [bmin, bmax] = vw.get_aabb(env_idx, body_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            return nb::make_tuple(
+                np.attr("array")(std::vector<float>(bmin.begin(), bmin.end()), np.attr("float32")),
+                np.attr("array")(std::vector<float>(bmax.begin(), bmax.end()), np.attr("float32")));
+        }, nb::arg("env_idx"), nb::arg("body_idx"))
         .def("save_keyframe", &joltsim::VecWorld::save_keyframe, nb::arg("name"))
         .def("load_keyframe", &joltsim::VecWorld::load_keyframe, nb::arg("name"))
         .def("list_keyframes", &joltsim::VecWorld::list_keyframes)

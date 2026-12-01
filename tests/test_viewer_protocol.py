@@ -73,3 +73,45 @@ def test_scene_metadata_and_viewer_protocol():
         asyncio.run(_check_ws())
     finally:
         srv.stop()
+
+
+def test_debug_lines_and_get_aabb():
+    import numpy as np
+
+    w = joltsim.World()
+    bd = joltsim.BodyDesc()
+    bd.mass = 1.0
+    bd.pos = [1.0, -2.0, 0.5]
+    s = joltsim.ShapeDesc()
+    s.type = joltsim.ShapeType.Box
+    s.half_extents = [0.2, 0.3, 0.4]
+    bd.collision_shapes = [s]
+    idx = w.add_body(bd)
+
+    bmin, bmax = w.get_aabb(idx)
+    assert np.allclose(bmin, [0.8, -2.3, 0.1], atol=0.05)
+    assert np.allclose(bmax, [1.2, -1.7, 0.9], atol=0.05)
+
+    vw = joltsim.VecWorld(num_envs=2, num_threads=1)
+    v_idx = vw.add_body(bd)
+    vmin, vmax = vw.get_aabb(1, v_idx)
+    assert np.allclose(vmin, [0.8, -2.3, 0.1], atol=0.05)
+    assert np.allclose(vmax, [1.2, -1.7, 0.9], atol=0.05)
+
+    srv = ViewerServer(w, host="127.0.0.1", port=0)
+    lid = srv.add_debug_line([0.0, 0.0, 0.0], [1.0, 2.0, 3.0], color=(0.0, 1.0, 0.0))
+    frame = srv._pack_frame()
+    _, _, _, _, _, _, _, _, _, _, _, nr, _ = struct.unpack("<4sIfffBB2xIIIIII", frame[:48])
+    assert nr == 1
+
+    # Replace in place
+    lid2 = srv.add_debug_line([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], replace_item_unique_id=lid)
+    assert lid2 == lid
+    frame2 = srv._pack_frame()
+    _, _, _, _, _, _, _, _, _, _, _, nr2, _ = struct.unpack("<4sIfffBB2xIIIIII", frame2[:48])
+    assert nr2 == 1
+
+    srv.clear_debug_lines()
+    frame3 = srv._pack_frame()
+    _, _, _, _, _, _, _, _, _, _, _, nr3, _ = struct.unpack("<4sIfffBB2xIIIIII", frame3[:48])
+    assert nr3 == 0
