@@ -62,7 +62,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const ikTargetRef = useRef<THREE.Mesh | null>(null);
 
   return (
-    <div className="relative w-full h-full bg-slate-950">
+    <div className="relative w-full h-full bg-[var(--background)]">
       <Canvas
         shadows
         camera={{ position: [2.2, -2.2, 1.6], fov: 45, up: [0, 0, 1], near: 0.02, far: 200 }}
@@ -71,7 +71,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }}
         onPointerMissed={() => onSelectBody(null)}
       >
-        <color attach="background" args={["#0b1120"]} />
+        <color attach="background" args={["#181A20"]} />
         <ambientLight intensity={0.45} />
         <directionalLight
           position={[4, -4, 7]}
@@ -94,10 +94,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           args={[20, 20]}
           cellSize={0.5}
           cellThickness={0.6}
-          cellColor="#1e293b"
+          cellColor="#23253A"
           sectionSize={2}
           sectionThickness={1.2}
-          sectionColor="#334155"
+          sectionColor="#3A3D4D"
           fadeDistance={18}
         />
 
@@ -132,7 +132,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           >
             <mesh ref={ikTargetRef} position={[0.45, 0.0, 0.55]}>
               <sphereGeometry args={[0.04, 16, 16]} />
-              <meshStandardMaterial color="#f43f5e" emissive="#f43f5e" emissiveIntensity={0.4} />
+              <meshStandardMaterial color="#1CB0F6" emissive="#1CB0F6" emissiveIntensity={0.4} />
             </mesh>
           </TransformControls>
         )}

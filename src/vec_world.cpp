@@ -390,4 +390,50 @@ void VecWorld::reset_envs(const uint32_t* env_ids, uint32_t count) {
     gather_contacts();
 }
 
+void VecWorld::change_dynamics(uint32_t env_idx,
+                               uint32_t body_idx,
+                               float mass,
+                               float friction,
+                               float restitution,
+                               float linear_damping,
+                               float angular_damping) {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    worlds_[env_idx]->change_dynamics(body_idx, mass, friction, restitution, linear_damping, angular_damping);
+}
+
+void VecWorld::apply_external_force(uint32_t env_idx,
+                                    uint32_t body_idx,
+                                    const float force[3],
+                                    const float* pos,
+                                    bool is_local) {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    worlds_[env_idx]->apply_external_force(body_idx, force, pos, is_local);
+}
+
+void VecWorld::apply_external_torque(uint32_t env_idx,
+                                     uint32_t body_idx,
+                                     const float torque[3],
+                                     bool is_local) {
+    if (env_idx >= num_envs_) {
+        throw std::out_of_range("env_idx out of range");
+    }
+    worlds_[env_idx]->apply_external_torque(body_idx, torque, is_local);
+}
+
+void VecWorld::set_collision_filter_pair(uint32_t body1, uint32_t body2, bool enable) {
+    for (auto& w : worlds_) {
+        w->set_collision_filter_pair(body1, body2, enable);
+    }
+}
+
+void VecWorld::set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, uint32_t mask) {
+    for (auto& w : worlds_) {
+        w->set_collision_filter_group_mask(body_idx, group, mask);
+    }
+}
+
 } // namespace joltsim

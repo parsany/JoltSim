@@ -22,4 +22,23 @@ std::vector<float> solve_dls_ik(const JPH::PhysicsSystem& sys,
                                 float tol,
                                 float damping);
 
+/// Compute 6 x nv spatial Jacobian [J_lin; J_ang] (row-major) for link_idx at local_point.
+std::vector<float> compute_jacobian(const JPH::PhysicsSystem& sys,
+                                    const ArticulationRuntime& art,
+                                    uint32_t target_link_idx,
+                                    const float local_point[3],
+                                    const float* qpos_world);
+
+/// Compute nv x nv joint-space mass matrix M(q) via link COM Jacobians (CRBA-equivalent).
+std::vector<float> compute_mass_matrix(const JPH::PhysicsSystem& sys,
+                                       const ArticulationRuntime& art,
+                                       const float* qpos_world);
+
+/// Compute nv generalized forces tau = M(q)*qacc + C(q,qvel) + g(q) for inverse dynamics.
+std::vector<float> compute_inverse_dynamics(const JPH::PhysicsSystem& sys,
+                                            const ArticulationRuntime& art,
+                                            const float* qpos,
+                                            const float* qvel,
+                                            const float* qacc);
+
 } // namespace joltsim

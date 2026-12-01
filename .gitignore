@@ -175,3 +175,5 @@ cython_debug/
 # Node / Studio Web UI
 web/node_modules/
 web/tsconfig.tsbuildinfo
+
+/local

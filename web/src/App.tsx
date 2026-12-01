@@ -29,6 +29,12 @@ export function App() {
     }
   }, [metadata]);
 
+  useEffect(() => {
+    if (hudState.ctrl.length > 0) {
+      setCtrlValues(hudState.ctrl);
+    }
+  }, [hudState.ctrl]);
+
   const art0Links = metadata?.bodies.filter((b) => b.art_idx === 0) ?? [];
   const selectedLink = selectedBodyIdx !== null ? metadata?.bodies[selectedBodyIdx] : undefined;
   const ikLinkIdx =
@@ -67,7 +73,7 @@ export function App() {
   };
 
   return (
-    <div className="w-screen h-screen flex flex-col bg-slate-950 text-slate-100">
+    <div className="w-screen h-screen flex flex-col bg-[var(--background)] text-[var(--text-primary)]">
       <TransportBar
         title={metadata?.title ?? "JoltSim Studio"}
         connected={connected}

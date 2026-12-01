@@ -189,7 +189,8 @@ NB_MODULE(_core, m) {
         .value("Capsule", joltsim::ShapeType::Capsule)
         .value("Cylinder", joltsim::ShapeType::Cylinder)
         .value("ConvexHull", joltsim::ShapeType::ConvexHull)
-        .value("Mesh", joltsim::ShapeType::Mesh);
+        .value("Mesh", joltsim::ShapeType::Mesh)
+        .value("HeightField", joltsim::ShapeType::HeightField);
 
     nb::enum_<joltsim::JointType>(m, "JointType")
         .value("Revolute", joltsim::JointType::Revolute)
@@ -200,7 +201,38 @@ NB_MODULE(_core, m) {
     nb::enum_<joltsim::MotorMode>(m, "MotorMode")
         .value("Off", joltsim::MotorMode::Off)
         .value("Position", joltsim::MotorMode::Position)
-        .value("Velocity", joltsim::MotorMode::Velocity);
+        .value("Velocity", joltsim::MotorMode::Velocity)
+        .value("Torque", joltsim::MotorMode::Torque);
+
+    nb::enum_<joltsim::RuntimeConstraintType>(m, "RuntimeConstraintType")
+        .value("Fixed", joltsim::RuntimeConstraintType::Fixed)
+        .value("Point", joltsim::RuntimeConstraintType::Point)
+        .value("Hinge", joltsim::RuntimeConstraintType::Hinge)
+        .value("Slider", joltsim::RuntimeConstraintType::Slider);
+
+    nb::class_<joltsim::RuntimeConstraintDesc>(m, "RuntimeConstraintDesc")
+        .def(nb::init<>())
+        .def_rw("type", &joltsim::RuntimeConstraintDesc::type)
+        .def_rw("body1", &joltsim::RuntimeConstraintDesc::body1)
+        .def_rw("body2", &joltsim::RuntimeConstraintDesc::body2)
+        .def_prop_rw("pivot1",
+            [](const joltsim::RuntimeConstraintDesc& d) { return vec3_to_arr(d.pivot1); },
+            [](joltsim::RuntimeConstraintDesc& d, const std::array<float, 3>& a) { arr_to_vec3(a, d.pivot1); })
+        .def_prop_rw("pivot2",
+            [](const joltsim::RuntimeConstraintDesc& d) { return vec3_to_arr(d.pivot2); },
+            [](joltsim::RuntimeConstraintDesc& d, const std::array<float, 3>& a) { arr_to_vec3(a, d.pivot2); })
+        .def_prop_rw("axis",
+            [](const joltsim::RuntimeConstraintDesc& d) { return vec3_to_arr(d.axis); },
+            [](joltsim::RuntimeConstraintDesc& d, const std::array<float, 3>& a) { arr_to_vec3(a, d.axis); })
+        .def_rw("max_force", &joltsim::RuntimeConstraintDesc::max_force);
+
+    nb::class_<joltsim::ClosestPointResult>(m, "ClosestPointResult")
+        .def_ro("body1", &joltsim::ClosestPointResult::body1)
+        .def_ro("body2", &joltsim::ClosestPointResult::body2)
+        .def_prop_ro("pos1", [](const joltsim::ClosestPointResult& r) { return vec3_to_arr(r.pos1); })
+        .def_prop_ro("pos2", [](const joltsim::ClosestPointResult& r) { return vec3_to_arr(r.pos2); })
+        .def_prop_ro("normal", [](const joltsim::ClosestPointResult& r) { return vec3_to_arr(r.normal); })
+        .def_ro("distance", &joltsim::ClosestPointResult::distance);
 
     nb::enum_<joltsim::SoftBendType>(m, "SoftBendType")
         .value("None", joltsim::SoftBendType::None)
@@ -246,7 +278,11 @@ NB_MODULE(_core, m) {
             [](const joltsim::ShapeDesc& s) { return quat_to_arr(s.local_quat); },
             [](joltsim::ShapeDesc& s, const std::array<float, 4>& a) { arr_to_quat(a, s.local_quat); })
         .def_rw("vertices", &joltsim::ShapeDesc::vertices)
-        .def_rw("indices", &joltsim::ShapeDesc::indices);
+        .def_rw("indices", &joltsim::ShapeDesc::indices)
+        .def_rw("heightfield_size", &joltsim::ShapeDesc::heightfield_size)
+        .def_prop_rw("heightfield_scale",
+            [](const joltsim::ShapeDesc& s) { return vec3_to_arr(s.heightfield_scale); },
+            [](joltsim::ShapeDesc& s, const std::array<float, 3>& a) { arr_to_vec3(a, s.heightfield_scale); });
 
     nb::class_<joltsim::BodyDesc>(m, "BodyDesc")
         .def(nb::init<>())
@@ -366,6 +402,92 @@ NB_MODULE(_core, m) {
         .def("get_scene_metadata", [](const joltsim::World& w) {
             return scene_metadata_to_dict(w.scene_bodies(), w.scene_joints(), w.scene_soft_bodies());
         })
+        .def("apply_external_force", [](joltsim::World& w,
+                                        uint32_t body_idx,
+                                        const std::array<float, 3>& force,
+                                        nb::object pos_obj,
+                                        bool is_local) {
+            const float* p_ptr = nullptr;
+            std::array<float, 3> p_arr{};
+            if (!pos_obj.is_none()) {
+                p_arr = nb::cast<std::array<float, 3>>(pos_obj);
+                p_ptr = p_arr.data();
+            }
+            w.apply_external_force(body_idx, force.data(), p_ptr, is_local);
+        }, nb::arg("body_idx"), nb::arg("force"), nb::arg("pos") = nb::none(), nb::arg("is_local") = false)
+        .def("apply_external_torque", [](joltsim::World& w,
+                                         uint32_t body_idx,
+                                         const std::array<float, 3>& torque,
+                                         bool is_local) {
+            w.apply_external_torque(body_idx, torque.data(), is_local);
+        }, nb::arg("body_idx"), nb::arg("torque"), nb::arg("is_local") = false)
+        .def("change_dynamics", &joltsim::World::change_dynamics,
+             nb::arg("body_idx"),
+             nb::arg("mass") = -1.0f,
+             nb::arg("friction") = -1.0f,
+             nb::arg("restitution") = -1.0f,
+             nb::arg("linear_damping") = -1.0f,
+             nb::arg("angular_damping") = -1.0f)
+        .def("add_constraint", &joltsim::World::add_constraint, nb::arg("desc"))
+        .def("remove_constraint", &joltsim::World::remove_constraint, nb::arg("constraint_id"))
+        .def("get_closest_points", &joltsim::World::get_closest_points,
+             nb::arg("body1"), nb::arg("body2"), nb::arg("max_dist") = 0.5f)
+        .def("get_overlapping_objects", [](const joltsim::World& w,
+                                           const std::array<float, 3>& aabb_min,
+                                           const std::array<float, 3>& aabb_max) {
+            return w.get_overlapping_objects(aabb_min.data(), aabb_max.data());
+        }, nb::arg("aabb_min"), nb::arg("aabb_max"))
+        .def("calculate_jacobian", [](const joltsim::World& w,
+                                      uint32_t art_idx,
+                                      uint32_t link_idx,
+                                      nb::object local_point_obj) {
+            const float* lp_ptr = nullptr;
+            std::array<float, 3> lp{};
+            if (!local_point_obj.is_none()) {
+                lp = nb::cast<std::array<float, 3>>(local_point_obj);
+                lp_ptr = lp.data();
+            }
+            std::vector<float> jac = w.calculate_jacobian(art_idx, link_idx, lp_ptr);
+            nb::module_ np = nb::module_::import_("numpy");
+            nb::object arr = np.attr("array")(jac, np.attr("float32"));
+            size_t nv = jac.size() / 6;
+            return arr.attr("reshape")(nb::make_tuple(6, nv));
+        }, nb::arg("art_idx"), nb::arg("link_idx"), nb::arg("local_point") = nb::none())
+        .def("calculate_mass_matrix", [](const joltsim::World& w, uint32_t art_idx) {
+            std::vector<float> M = w.calculate_mass_matrix(art_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            nb::object arr = np.attr("array")(M, np.attr("float32"));
+            size_t nv = static_cast<size_t>(std::sqrt(static_cast<double>(M.size())));
+            return arr.attr("reshape")(nb::make_tuple(nv, nv));
+        }, nb::arg("art_idx"))
+        .def("calculate_inverse_dynamics", [](const joltsim::World& w,
+                                              uint32_t art_idx,
+                                              ConstFloatArray1D qpos,
+                                              ConstFloatArray1D qvel,
+                                              ConstFloatArray1D qacc) {
+            std::vector<float> M = w.calculate_mass_matrix(art_idx);
+            const size_t nv = static_cast<size_t>(std::sqrt(static_cast<double>(M.size())));
+            if (qvel.shape(0) < nv || qacc.shape(0) < nv) {
+                throw std::invalid_argument("qvel and qacc must have length >= nv");
+            }
+            return w.calculate_inverse_dynamics(art_idx, qpos.data(), qvel.data(), qacc.data());
+        }, nb::arg("art_idx"), nb::arg("qpos"), nb::arg("qvel"), nb::arg("qacc"))
+        .def("get_joint_ft_sensor", [](const joltsim::World& w, uint32_t art_idx) {
+            std::vector<float> ft = w.get_joint_ft_sensor(art_idx);
+            nb::module_ np = nb::module_::import_("numpy");
+            nb::object arr = np.attr("array")(ft, np.attr("float32"));
+            size_t nj = ft.size() / 6;
+            return arr.attr("reshape")(nb::make_tuple(nj, 6));
+        }, nb::arg("art_idx"))
+        .def("get_imu", [](const joltsim::World& w, uint32_t body_idx, bool include_gravity) {
+            std::vector<float> imu = w.get_imu(body_idx, include_gravity);
+            nb::module_ np = nb::module_::import_("numpy");
+            return np.attr("array")(imu, np.attr("float32"));
+        }, nb::arg("body_idx"), nb::arg("include_gravity") = true)
+        .def("set_collision_filter_pair", &joltsim::World::set_collision_filter_pair,
+             nb::arg("body1"), nb::arg("body2"), nb::arg("enable"))
+        .def("set_collision_filter_group_mask", &joltsim::World::set_collision_filter_group_mask,
+             nb::arg("body_idx"), nb::arg("group"), nb::arg("mask"))
         .def("raycast_batch", [rayhit_dtype](nb::handle self, ConstFloatArray2D starts, ConstFloatArray2D directions, float max_dist) {
             auto& w = nb::cast<joltsim::World&>(self);
             if (starts.shape(1) != 3 || directions.shape(1) != 3 || starts.shape(0) != directions.shape(0)) {
@@ -482,6 +604,39 @@ NB_MODULE(_core, m) {
         .def("get_scene_metadata", [](const joltsim::VecWorld& vw) {
             return scene_metadata_to_dict(vw.scene_bodies(), vw.scene_joints(), vw.scene_soft_bodies());
         })
+        .def("change_dynamics", &joltsim::VecWorld::change_dynamics,
+             nb::arg("env_idx"),
+             nb::arg("body_idx"),
+             nb::arg("mass") = -1.0f,
+             nb::arg("friction") = -1.0f,
+             nb::arg("restitution") = -1.0f,
+             nb::arg("linear_damping") = -1.0f,
+             nb::arg("angular_damping") = -1.0f)
+        .def("apply_external_force", [](joltsim::VecWorld& vw,
+                                        uint32_t env_idx,
+                                        uint32_t body_idx,
+                                        const std::array<float, 3>& force,
+                                        nb::object pos_obj,
+                                        bool is_local) {
+            const float* p_ptr = nullptr;
+            std::array<float, 3> p_arr{};
+            if (!pos_obj.is_none()) {
+                p_arr = nb::cast<std::array<float, 3>>(pos_obj);
+                p_ptr = p_arr.data();
+            }
+            vw.apply_external_force(env_idx, body_idx, force.data(), p_ptr, is_local);
+        }, nb::arg("env_idx"), nb::arg("body_idx"), nb::arg("force"), nb::arg("pos") = nb::none(), nb::arg("is_local") = false)
+        .def("apply_external_torque", [](joltsim::VecWorld& vw,
+                                         uint32_t env_idx,
+                                         uint32_t body_idx,
+                                         const std::array<float, 3>& torque,
+                                         bool is_local) {
+            vw.apply_external_torque(env_idx, body_idx, torque.data(), is_local);
+        }, nb::arg("env_idx"), nb::arg("body_idx"), nb::arg("torque"), nb::arg("is_local") = false)
+        .def("set_collision_filter_pair", &joltsim::VecWorld::set_collision_filter_pair,
+             nb::arg("body1"), nb::arg("body2"), nb::arg("enable"))
+        .def("set_collision_filter_group_mask", &joltsim::VecWorld::set_collision_filter_group_mask,
+             nb::arg("body_idx"), nb::arg("group"), nb::arg("mask"))
         .def("raycast_batch", [rayhit_dtype](nb::handle self, nb::object starts_obj, nb::object dirs_obj, float max_dist) {
             auto& vw = nb::cast<joltsim::VecWorld&>(self);
             nb::module_ np = nb::module_::import_("numpy");

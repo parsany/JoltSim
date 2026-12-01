@@ -58,12 +58,12 @@ function buildShapeGeometry(shape: ShapeMeta): THREE.BufferGeometry {
 }
 
 function bodyColor(body: BodyMeta, selected: boolean): string {
-  if (selected) return "#38bdf8";
-  if (body.name === "ground") return "#1e293b";
+  if (body.name === "ground") return "#1C203C";
+  if (selected) return "#1CB0F6";
   if (body.art_idx >= 0) {
-    return body.link_idx % 2 === 0 ? "#e2e8f0" : "#94a3b8";
+    return body.link_idx % 2 === 0 ? "#FFFFFF" : "#B2B5C2";
   }
-  return body.is_static ? "#475569" : "#f59e0b";
+  return body.is_static ? "#3A3D4D" : "#FFD600";
 }
 
 interface SceneMeshesProps {

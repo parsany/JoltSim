@@ -55,50 +55,51 @@ export const TelemetryHUD: React.FC<TelemetryHUDProps> = ({
   return (
     <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-2 text-[11px] font-mono">
       <div className="flex flex-wrap gap-2">
-        <div className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-slate-200 backdrop-blur">
-          SPS: <span className="text-emerald-400 font-semibold">{sps.toFixed(0)}</span>
+        <div className="px-2.5 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] text-[var(--text-secondary)] backdrop-blur">
+          SPS: <span className="text-[var(--success)] font-semibold">{sps.toFixed(0)}</span>
         </div>
-        <div className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-slate-200 backdrop-blur">
-          t: <span className="text-sky-400">{simTime.toFixed(2)}s</span>
+        <div className="px-2.5 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] text-[var(--text-secondary)] backdrop-blur">
+          t: <span className="text-[var(--info)]">{simTime.toFixed(2)}s</span>
         </div>
-        <div className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-slate-200 backdrop-blur">
-          Joint Err: <span className="text-amber-400">{maxJointErrorMm.toFixed(2)} mm</span>
+        <div className="px-2.5 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] text-[var(--text-secondary)] backdrop-blur">
+          Joint Err:{" "}
+          <span className="text-[var(--warning)]">{maxJointErrorMm.toFixed(2)} mm</span>
         </div>
-        <div className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-slate-200 backdrop-blur">
-          Contacts: <span className="text-rose-400">{numContacts}</span>
+        <div className="px-2.5 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] text-[var(--text-secondary)] backdrop-blur">
+          Contacts: <span className="text-[var(--warning)]">{numContacts}</span>
         </div>
         {numRays > 0 && (
-          <div className="px-2.5 py-1 rounded bg-slate-900/85 border border-slate-700/70 text-slate-200 backdrop-blur">
-            Rays: <span className="text-emerald-400">{numRays}</span>
+          <div className="px-2.5 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] text-[var(--text-secondary)] backdrop-blur">
+            Rays: <span className="text-[var(--success)]">{numRays}</span>
           </div>
         )}
       </div>
 
       {hasJoints && (
         <div className="flex gap-2">
-          <div className="px-2 py-1 rounded bg-slate-900/85 border border-slate-700/70 backdrop-blur flex items-center gap-2">
-            <span className="text-slate-400">qpos[0]</span>
+          <div className="px-2 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] backdrop-blur flex items-center gap-2">
+            <span className="text-[var(--text-muted)]">qpos[0]</span>
             <svg width="72" height="20" className="overflow-visible">
               <path
                 d={buildSparklinePath(qposHistRef.current, 72, 20)}
                 fill="none"
-                stroke="#38bdf8"
+                stroke="#5AC8FA"
                 strokeWidth="1.5"
               />
             </svg>
-            <span className="text-sky-400 w-10 text-right">{qpos0.toFixed(2)}</span>
+            <span className="text-[var(--info)] w-10 text-right">{qpos0.toFixed(2)}</span>
           </div>
-          <div className="px-2 py-1 rounded bg-slate-900/85 border border-slate-700/70 backdrop-blur flex items-center gap-2">
-            <span className="text-slate-400">qfrc[0]</span>
+          <div className="px-2 py-1 rounded bg-[var(--surface)]/90 border border-[var(--border)] backdrop-blur flex items-center gap-2">
+            <span className="text-[var(--text-muted)]">qfrc[0]</span>
             <svg width="72" height="20" className="overflow-visible">
               <path
                 d={buildSparklinePath(qfrcHistRef.current, 72, 20)}
                 fill="none"
-                stroke="#f59e0b"
+                stroke="#FFD600"
                 strokeWidth="1.5"
               />
             </svg>
-            <span className="text-amber-400 w-10 text-right">{qfrc0.toFixed(1)}</span>
+            <span className="text-[var(--warning)] w-10 text-right">{qfrc0.toFixed(1)}</span>
           </div>
         </div>
       )}

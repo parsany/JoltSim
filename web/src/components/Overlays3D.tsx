@@ -87,10 +87,10 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
   return (
     <group>
       <lineSegments ref={contactLinesRef} geometry={contactGeo}>
-        <lineBasicMaterial color="#ef4444" />
+        <lineBasicMaterial color="#FFD600" />
       </lineSegments>
       <lineSegments ref={rayLinesRef} geometry={rayGeo}>
-        <lineBasicMaterial color="#22c55e" />
+        <lineBasicMaterial color="#4CD964" />
       </lineSegments>
     </group>
   );

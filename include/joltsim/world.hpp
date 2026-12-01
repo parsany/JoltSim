@@ -10,6 +10,7 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 
@@ -81,6 +82,40 @@ public:
 
     std::string save_state() const;
     void load_state(const std::string& data);
+
+    // Phase 5: PyBullet-parity dynamics, domain randomization, constraints & proximity
+    void apply_external_force(uint32_t body_idx,
+                              const float force[3],
+                              const float* pos = nullptr,
+                              bool is_local = false);
+    void apply_external_torque(uint32_t body_idx, const float torque[3], bool is_local = false);
+    void change_dynamics(uint32_t body_idx,
+                         float mass = -1.0f,
+                         float friction = -1.0f,
+                         float restitution = -1.0f,
+                         float linear_damping = -1.0f,
+                         float angular_damping = -1.0f);
+
+    uint32_t add_constraint(const RuntimeConstraintDesc& desc);
+    void remove_constraint(uint32_t constraint_id);
+
+    std::vector<ClosestPointResult> get_closest_points(uint32_t body1, uint32_t body2, float max_dist) const;
+    std::vector<uint32_t> get_overlapping_objects(const float aabb_min[3], const float aabb_max[3]) const;
+
+    std::vector<float> calculate_jacobian(uint32_t art_idx,
+                                          uint32_t link_idx,
+                                          const float* local_point = nullptr) const;
+    std::vector<float> calculate_mass_matrix(uint32_t art_idx) const;
+    std::vector<float> calculate_inverse_dynamics(uint32_t art_idx,
+                                                  const float* qpos,
+                                                  const float* qvel,
+                                                  const float* qacc) const;
+
+    std::vector<float> get_joint_ft_sensor(uint32_t art_idx) const;
+    std::vector<float> get_imu(uint32_t body_idx, bool include_gravity = true) const;
+
+    void set_collision_filter_pair(uint32_t body1, uint32_t body2, bool enable);
+    void set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, uint32_t mask);
 
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
     uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
@@ -164,6 +199,8 @@ private:
     AlignedBuffer<float, 64> body_quat_;
     AlignedBuffer<float, 64> body_linvel_;
     AlignedBuffer<float, 64> body_angvel_;
+    AlignedBuffer<float, 64> prev_body_linvel_;
+    AlignedBuffer<float, 64> body_linacc_;
 
     AlignedBuffer<ContactEvent, 64> contacts_;
     std::atomic<uint32_t> contact_count_{0};
@@ -185,6 +222,12 @@ private:
     std::vector<SceneBodyMeta> scene_bodies_;
     std::vector<SceneJointMeta> scene_joints_;
     std::vector<SceneSoftBodyMeta> scene_soft_bodies_;
+    std::vector<JPH::Ref<JPH::Constraint>> runtime_constraints_;
+
+    JPH::Ref<JPH::GroupFilterTable> world_group_filter_;
+    std::vector<uint32_t> body_filter_groups_;
+    std::vector<uint32_t> body_filter_masks_;
+    std::vector<std::pair<uint32_t, uint32_t>> explicit_disabled_pairs_;
 };
 
 } // namespace joltsim

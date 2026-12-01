@@ -68,6 +68,26 @@ public:
     std::vector<std::string> save_state() const;
     void load_state(const std::vector<std::string>& states);
 
+    // Phase 5: Domain randomization & external forces/torques on VecWorld
+    void change_dynamics(uint32_t env_idx,
+                         uint32_t body_idx,
+                         float mass = -1.0f,
+                         float friction = -1.0f,
+                         float restitution = -1.0f,
+                         float linear_damping = -1.0f,
+                         float angular_damping = -1.0f);
+    void apply_external_force(uint32_t env_idx,
+                              uint32_t body_idx,
+                              const float force[3],
+                              const float* pos = nullptr,
+                              bool is_local = false);
+    void apply_external_torque(uint32_t env_idx,
+                               uint32_t body_idx,
+                               const float torque[3],
+                               bool is_local = false);
+    void set_collision_filter_pair(uint32_t body1, uint32_t body2, bool enable);
+    void set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, uint32_t mask);
+
     uint32_t num_envs() const { return num_envs_; }
     uint32_t num_threads() const { return num_threads_; }
     uint32_t num_bodies() const { return nb_; }

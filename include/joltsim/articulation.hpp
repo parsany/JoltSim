@@ -24,6 +24,7 @@ struct ArticulationJointRuntime {
     JPH::Ref<JPH::SixDOFConstraint> constraint;
     uint32_t parent_link_idx = 0;
     uint32_t child_link_idx = 0;
+    JPH::Vec3 axis_b1 = JPH::Vec3::sAxisZ();
     float lower_limit = -3.14159265f;
     float upper_limit = 3.14159265f;
     float zero_offset = 0.0f;      // Center offset for limits exceeding [-pi, pi]

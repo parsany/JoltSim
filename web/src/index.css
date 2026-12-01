@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --info: #5AC8FA;
+  --error: #FF3B30;
+  --accent: #1CB0F6;
+  --border: #3A3D4D;
+  --primary: #0E1128;
+  --success: #4CD964;
+  --surface: #23253A;
+  --warning: #FFD600;
+  --secondary: #1C203C;
+  --text-muted: #6D7082;
+  --background: #181A20;
+  --text-primary: #FFFFFF;
+  --text-secondary: #B2B5C2;
+}
+
 html,
 body,
 #root {
@@ -9,4 +25,6 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--background);
+  color: var(--text-primary);
 }

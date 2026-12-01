@@ -71,6 +71,7 @@ export interface SimFrame {
   bodyQuat: Float32Array;
   qpos: Float32Array;
   qfrc: Float32Array;
+  ctrl: Float32Array;
   contacts: Float32Array;
   rays: Float32Array;
   softVerts: Float32Array;
@@ -112,6 +113,7 @@ export function parseBinaryFrame(buffer: ArrayBuffer): SimFrame | null {
   const bodyQuat = takeF32(numEnvsStreamed * nb * 4);
   const qpos = takeF32(nu);
   const qfrc = takeF32(nu);
+  const ctrl = takeF32(nu);
   const contacts = takeF32(numContacts * 7);
   const rays = takeF32(numRays * 7);
   const softVerts = takeF32(numSoftVerts * 3);
@@ -133,6 +135,7 @@ export function parseBinaryFrame(buffer: ArrayBuffer): SimFrame | null {
     bodyQuat,
     qpos,
     qfrc,
+    ctrl,
     contacts,
     rays,
     softVerts,

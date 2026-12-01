@@ -46,6 +46,38 @@ void ArticulationRuntime::apply_controls(JPH::PhysicsSystem& sys, const float* c
         }
         const float target = ctrl_ptr[j.ctrl_offset];
 
+        if (j.motor.mode == MotorMode::Torque) {
+            const float effort = std::clamp(target, -j.motor.max_effort, j.motor.max_effort);
+            const JPH::BodyID b1_id = link_body_ids[j.parent_link_idx];
+            const JPH::BodyID b2_id = link_body_ids[j.child_link_idx];
+            JPH::Vec3 axis_w = JPH::Vec3::sAxisZ();
+            bool b1_dyn = false;
+            bool b2_dyn = false;
+            {
+                JPH::BodyLockRead lock1(lock_iface, b1_id);
+                if (lock1.Succeeded()) {
+                    axis_w = lock1.GetBody().GetRotation() * j.axis_b1;
+                    b1_dyn = lock1.GetBody().IsDynamic();
+                }
+            }
+            {
+                JPH::BodyLockRead lock2(lock_iface, b2_id);
+                if (lock2.Succeeded()) {
+                    b2_dyn = lock2.GetBody().IsDynamic();
+                }
+            }
+            if (j.type == JointType::Prismatic) {
+                const JPH::Vec3 f = axis_w * effort;
+                if (b2_dyn) bi.AddForce(b2_id, f);
+                if (b1_dyn) bi.AddForce(b1_id, -f);
+            } else {
+                const JPH::Vec3 tau = axis_w * effort;
+                if (b2_dyn) bi.AddTorque(b2_id, tau);
+                if (b1_dyn) bi.AddTorque(b1_id, -tau);
+            }
+            continue;
+        }
+
         if (j.type == JointType::Prismatic) {
             if (j.motor.mode == MotorMode::Position) {
                 float clamped = std::clamp(target, j.lower_limit, j.upper_limit);

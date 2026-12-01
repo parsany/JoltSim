@@ -3,10 +3,13 @@ from joltsim._core import (
     RAY_HIT_DTYPE,
     ArticulationDesc,
     BodyDesc,
+    ClosestPointResult,
     JointDesc,
     JointType,
     MotorConfig,
     MotorMode,
+    RuntimeConstraintDesc,
+    RuntimeConstraintType,
     ShapeDesc,
     ShapeType,
     SoftBendType,
@@ -17,6 +20,7 @@ from joltsim._core import (
 )
 from joltsim.assets import get_asset_path
 from joltsim.mjcf import MjcfModel, load_mjcf
+from joltsim.sdf import SdfModel, load_sdf
 from joltsim.torch_bridge import to_torch
 from joltsim.urdf import UrdfModel, load_urdf
 
@@ -25,11 +29,15 @@ __all__ = [
     "RAY_HIT_DTYPE",
     "ArticulationDesc",
     "BodyDesc",
+    "ClosestPointResult",
     "JointDesc",
     "JointType",
     "MjcfModel",
     "MotorConfig",
     "MotorMode",
+    "RuntimeConstraintDesc",
+    "RuntimeConstraintType",
+    "SdfModel",
     "ShapeDesc",
     "ShapeType",
     "SoftBendType",
@@ -40,6 +48,7 @@ __all__ = [
     "World",
     "get_asset_path",
     "load_mjcf",
+    "load_sdf",
     "load_urdf",
     "to_torch",
 ]

@@ -280,4 +280,206 @@ std::vector<float> solve_dls_ik(const JPH::PhysicsSystem& sys,
     return q_out;
 }
 
+namespace {
+
+void compute_link_jacobian_world(const JPH::PhysicsSystem& sys,
+                                 const ArticulationRuntime& art,
+                                 uint32_t target_link_idx,
+                                 const JPH::Vec3& target_world_pt,
+                                 std::vector<float>& out_jac) {
+    const uint32_t n_links = static_cast<uint32_t>(art.link_body_ids.size());
+    const uint32_t nv = art.nv;
+    out_jac.assign(static_cast<size_t>(6) * nv, 0.0f);
+    if (nv == 0 || target_link_idx >= n_links) {
+        return;
+    }
+
+    std::vector<int> parent_joint(n_links, -1);
+    for (uint32_t ji = 0; ji < static_cast<uint32_t>(art.joints.size()); ++ji) {
+        parent_joint[art.joints[ji].child_link_idx] = static_cast<int>(ji);
+    }
+
+    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
+    uint32_t cur = target_link_idx;
+    while (parent_joint[cur] >= 0) {
+        const uint32_t ji = static_cast<uint32_t>(parent_joint[cur]);
+        const auto& jr = art.joints[ji];
+        if (jr.is_actuated) {
+            JPH::BodyLockRead l1(lock_iface, art.link_body_ids[jr.parent_link_idx]);
+            if (l1.Succeeded()) {
+                const JPH::Body& b1 = l1.GetBody();
+                const JPH::RVec3 bp1 = b1.GetCenterOfMassPosition();
+                const JPH::Vec3 p1(static_cast<float>(bp1.GetX()), static_cast<float>(bp1.GetY()), static_cast<float>(bp1.GetZ()));
+                const JPH::Quat q1 = b1.GetRotation();
+                const JPH::Vec3 c1_p = jr.constraint->GetConstraintToBody1Matrix().GetTranslation();
+                const JPH::Vec3 anchor_w = p1 + q1 * c1_p;
+                const JPH::Vec3 axis_w = (q1 * jr.axis_b1).Normalized();
+                const uint32_t col = jr.qvel_offset;
+
+                if (jr.type == JointType::Prismatic) {
+                    out_jac[0 * nv + col] = axis_w.GetX();
+                    out_jac[1 * nv + col] = axis_w.GetY();
+                    out_jac[2 * nv + col] = axis_w.GetZ();
+                } else {
+                    const JPH::Vec3 r = target_world_pt - anchor_w;
+                    const JPH::Vec3 v = axis_w.Cross(r);
+                    out_jac[0 * nv + col] = v.GetX();
+                    out_jac[1 * nv + col] = v.GetY();
+                    out_jac[2 * nv + col] = v.GetZ();
+                    out_jac[3 * nv + col] = axis_w.GetX();
+                    out_jac[4 * nv + col] = axis_w.GetY();
+                    out_jac[5 * nv + col] = axis_w.GetZ();
+                }
+            }
+        }
+        cur = jr.parent_link_idx;
+    }
+}
+
+} // namespace
+
+std::vector<float> compute_jacobian(const JPH::PhysicsSystem& sys,
+                                    const ArticulationRuntime& art,
+                                    uint32_t target_link_idx,
+                                    const float local_point[3],
+                                    const float* /*qpos_world*/) {
+    if (target_link_idx >= art.link_body_ids.size()) {
+        throw std::out_of_range("link_idx out of range");
+    }
+    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
+    JPH::Vec3 target_w = JPH::Vec3::sZero();
+    {
+        JPH::BodyLockRead l(lock_iface, art.link_body_ids[target_link_idx]);
+        if (l.Succeeded()) {
+            const JPH::Body& b = l.GetBody();
+            const JPH::RVec3 bp = b.GetPosition();
+            const JPH::Vec3 p(static_cast<float>(bp.GetX()), static_cast<float>(bp.GetY()), static_cast<float>(bp.GetZ()));
+            const JPH::Vec3 lp = local_point ? JPH::Vec3(local_point[0], local_point[1], local_point[2]) : JPH::Vec3::sZero();
+            target_w = p + b.GetRotation() * lp;
+        }
+    }
+    std::vector<float> jac;
+    compute_link_jacobian_world(sys, art, target_link_idx, target_w, jac);
+    return jac;
+}
+
+std::vector<float> compute_mass_matrix(const JPH::PhysicsSystem& sys,
+                                       const ArticulationRuntime& art,
+                                       const float* /*qpos_world*/) {
+    const uint32_t nv = art.nv;
+    std::vector<float> M(static_cast<size_t>(nv) * nv, 0.0f);
+    if (nv == 0) {
+        return M;
+    }
+
+    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
+    std::vector<float> jac;
+
+    for (uint32_t li = 0; li < static_cast<uint32_t>(art.link_body_ids.size()); ++li) {
+        JPH::BodyLockRead l(lock_iface, art.link_body_ids[li]);
+        if (!l.Succeeded()) {
+            continue;
+        }
+        const JPH::Body& b = l.GetBody();
+        if (!b.IsDynamic()) {
+            continue;
+        }
+        const float inv_m = b.GetMotionProperties()->GetInverseMass();
+        const float mass = (inv_m > 0.0f) ? (1.0f / inv_m) : 0.0f;
+        if (mass <= 0.0f) {
+            continue;
+        }
+
+        const JPH::RVec3 com = b.GetCenterOfMassPosition();
+        const JPH::Vec3 com_f(static_cast<float>(com.GetX()), static_cast<float>(com.GetY()), static_cast<float>(com.GetZ()));
+        compute_link_jacobian_world(sys, art, li, com_f, jac);
+
+        // World-space inertia tensor I_w = R * diag(I_local) * R^T
+        const JPH::Vec3 inv_i_diag = b.GetMotionProperties()->GetInverseInertiaDiagonal();
+        const JPH::Vec3 i_diag(
+            inv_i_diag.GetX() > 0.0f ? 1.0f / inv_i_diag.GetX() : 0.0f,
+            inv_i_diag.GetY() > 0.0f ? 1.0f / inv_i_diag.GetY() : 0.0f,
+            inv_i_diag.GetZ() > 0.0f ? 1.0f / inv_i_diag.GetZ() : 0.0f);
+        const JPH::Quat q_i = b.GetRotation() * b.GetMotionProperties()->GetInertiaRotation();
+        const JPH::Mat44 R = JPH::Mat44::sRotation(q_i);
+        float Iw[3][3] = {};
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                Iw[r][c] = R(r, 0) * i_diag.GetX() * R(c, 0) +
+                           R(r, 1) * i_diag.GetY() * R(c, 1) +
+                           R(r, 2) * i_diag.GetZ() * R(c, 2);
+            }
+        }
+
+        for (uint32_t i = 0; i < nv; ++i) {
+            for (uint32_t j = i; j < nv; ++j) {
+                const float lin = jac[0 * nv + i] * jac[0 * nv + j] +
+                                  jac[1 * nv + i] * jac[1 * nv + j] +
+                                  jac[2 * nv + i] * jac[2 * nv + j];
+                float ang = 0.0f;
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 3; ++c) {
+                        ang += jac[(3 + r) * nv + i] * Iw[r][c] * jac[(3 + c) * nv + j];
+                    }
+                }
+                const float val = mass * lin + ang;
+                M[i * nv + j] += val;
+                if (i != j) {
+                    M[j * nv + i] += val;
+                }
+            }
+        }
+    }
+    return M;
+}
+
+std::vector<float> compute_inverse_dynamics(const JPH::PhysicsSystem& sys,
+                                            const ArticulationRuntime& art,
+                                            const float* qpos,
+                                            const float* /*qvel*/,
+                                            const float* qacc) {
+    const uint32_t nv = art.nv;
+    std::vector<float> tau(nv, 0.0f);
+    if (nv == 0) {
+        return tau;
+    }
+
+    const std::vector<float> M = compute_mass_matrix(sys, art, qpos);
+    if (qacc != nullptr) {
+        for (uint32_t i = 0; i < nv; ++i) {
+            float sum = 0.0f;
+            for (uint32_t j = 0; j < nv; ++j) {
+                sum += M[i * nv + j] * qacc[j];
+            }
+            tau[i] += sum;
+        }
+    }
+
+    // Gravity compensation term: -sum_k J_lin,k^T * (m_k * g)
+    const JPH::Vec3 g = sys.GetGravity();
+    const JPH::BodyLockInterfaceNoLock& lock_iface = sys.GetBodyLockInterfaceNoLock();
+    std::vector<float> jac;
+    for (uint32_t li = 0; li < static_cast<uint32_t>(art.link_body_ids.size()); ++li) {
+        JPH::BodyLockRead l(lock_iface, art.link_body_ids[li]);
+        if (!l.Succeeded()) continue;
+        const JPH::Body& b = l.GetBody();
+        if (!b.IsDynamic()) continue;
+        const float inv_m = b.GetMotionProperties()->GetInverseMass();
+        const float mass = (inv_m > 0.0f) ? (1.0f / inv_m) : 0.0f;
+        if (mass <= 0.0f) continue;
+
+        const JPH::RVec3 com = b.GetCenterOfMassPosition();
+        const JPH::Vec3 com_f(static_cast<float>(com.GetX()), static_cast<float>(com.GetY()), static_cast<float>(com.GetZ()));
+        compute_link_jacobian_world(sys, art, li, com_f, jac);
+
+        const float gx = mass * g.GetX();
+        const float gy = mass * g.GetY();
+        const float gz = mass * g.GetZ();
+        for (uint32_t i = 0; i < nv; ++i) {
+            tau[i] -= jac[0 * nv + i] * gx + jac[1 * nv + i] * gy + jac[2 * nv + i] * gz;
+        }
+    }
+    return tau;
+}
+
 } // namespace joltsim

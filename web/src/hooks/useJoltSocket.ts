@@ -14,6 +14,7 @@ export function useJoltSocket() {
     numRays: number;
     qpos0: number;
     qfrc0: number;
+    ctrl: number[];
   }>({
     simTime: 0,
     sps: 0,
@@ -24,6 +25,7 @@ export function useJoltSocket() {
     numRays: 0,
     qpos0: 0,
     qfrc0: 0,
+    ctrl: [],
   });
 
   const latestFrameRef = useRef<SimFrame | null>(null);
@@ -78,6 +80,7 @@ export function useJoltSocket() {
                 numRays: frame.numRays,
                 qpos0: frame.qpos.length > 0 ? frame.qpos[0] : 0,
                 qfrc0: frame.qfrc.length > 0 ? frame.qfrc[0] : 0,
+                ctrl: Array.from(frame.ctrl),
               });
             }
           }

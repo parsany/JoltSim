@@ -52,6 +52,7 @@ enum class ShapeType : uint8_t {
     Cylinder = 3,
     ConvexHull = 4,
     Mesh = 5,
+    HeightField = 6,
 };
 
 enum class JointType : uint8_t {
@@ -65,6 +66,7 @@ enum class MotorMode : uint8_t {
     Off = 0,
     Position = 1,
     Velocity = 2,
+    Torque = 3,
 };
 
 struct MotorConfig {
@@ -83,8 +85,10 @@ struct ShapeDesc {
     float convex_radius = 0.01f;
     float local_pos[3] = {0.0f, 0.0f, 0.0f};
     float local_quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // x, y, z, w
-    std::vector<float> vertices;                     // flat xyz
+    std::vector<float> vertices;                     // flat xyz (or heightfield samples)
     std::vector<uint32_t> indices;                   // triangle indices for Mesh
+    uint32_t heightfield_size = 0;                   // N for N x N HeightField
+    float heightfield_scale[3] = {1.0f, 1.0f, 1.0f}; // (sx, sy, sz) in Z-up world
 };
 
 struct BodyDesc {
@@ -183,6 +187,32 @@ struct SceneSoftBodyMeta {
     uint32_t num_vertices = 0;
     uint32_t num_faces = 0;
     std::vector<uint32_t> faces;
+};
+
+enum class RuntimeConstraintType : uint8_t {
+    Fixed = 0,
+    Point = 1,
+    Hinge = 2,
+    Slider = 3,
+};
+
+struct RuntimeConstraintDesc {
+    RuntimeConstraintType type = RuntimeConstraintType::Fixed;
+    uint32_t body1 = 0;
+    int32_t body2 = -1; // -1 = world fixed body
+    float pivot1[3] = {0.0f, 0.0f, 0.0f};
+    float pivot2[3] = {0.0f, 0.0f, 0.0f};
+    float axis[3] = {0.0f, 0.0f, 1.0f};
+    float max_force = 0.0f; // 0 = unlimited
+};
+
+struct ClosestPointResult {
+    uint32_t body1 = 0;
+    uint32_t body2 = 0;
+    float pos1[3] = {0.0f, 0.0f, 0.0f};
+    float pos2[3] = {0.0f, 0.0f, 0.0f};
+    float normal[3] = {0.0f, 0.0f, 1.0f};
+    float distance = 0.0f;
 };
 
 } // namespace joltsim

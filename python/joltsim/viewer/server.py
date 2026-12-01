@@ -115,6 +115,7 @@ class ViewerServer:
                     bquat = np.ascontiguousarray(self.world.body_quat[env_idx : env_idx + 1], dtype=np.float32)
                 qpos = np.ascontiguousarray(self.world.qpos[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 qfrc = np.ascontiguousarray(self.world.qfrc_motor[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
+                ctrl = np.ascontiguousarray(self.world.ctrl[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 jerr = self.world.joint_error[env_idx]
             else:
                 stream_envs = 1
@@ -122,6 +123,7 @@ class ViewerServer:
                 bquat = np.ascontiguousarray(self.world.body_quat, dtype=np.float32)
                 qpos = np.ascontiguousarray(self.world.qpos[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 qfrc = np.ascontiguousarray(self.world.qfrc_motor[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
+                ctrl = np.ascontiguousarray(self.world.ctrl[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 jerr = self.world.joint_error
 
             max_err_mm = float(np.max(jerr) * 1000.0) if jerr.size > 0 else 0.0
@@ -180,6 +182,7 @@ class ViewerServer:
                 bquat.tobytes(),
                 qpos.tobytes(),
                 qfrc.tobytes(),
+                ctrl.tobytes(),
                 np.ascontiguousarray(contacts_arr, dtype=np.float32).tobytes(),
                 np.ascontiguousarray(rays_arr, dtype=np.float32).tobytes(),
             ]

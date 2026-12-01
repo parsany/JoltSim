@@ -44,11 +44,24 @@ def test_scene_metadata_and_viewer_protocol():
                 )
                 assert nb == w.num_bodies
                 assert nu == w.nu
-                assert (len(frame) - 48) % 4 == 0
+                expected_len = 48 + (n_envs * nb * 3 + n_envs * nb * 4 + nu * 3 + nc * 7 + nr * 7 + nsv * 3) * 4
+                assert len(frame) == expected_len
 
                 await ws.send(json.dumps({"cmd": "pause"}))
                 await ws.send(json.dumps({"cmd": "save_snapshot"}))
                 await ws.send(json.dumps({"cmd": "set_ctrl", "index": 0, "value": 0.25}))
+                # Drain until we observe ctrl[0] == 0.25 in the JSV1 payload
+                ctrl_offset = 48 + (n_envs * nb * 7 + nu * 2) * 4
+                observed_ctrl0 = None
+                for _ in range(10):
+                    f2 = await ws.recv()
+                    _, _, _, _, _, _, _, ne2, nb2, nu2, _, _, _ = struct.unpack("<4sIfffBB2xIIIIII", f2[:48])
+                    c_off = 48 + (ne2 * nb2 * 7 + nu2 * 2) * 4
+                    c0 = struct.unpack("<f", f2[c_off : c_off + 4])[0]
+                    if abs(c0 - 0.25) < 1e-5:
+                        observed_ctrl0 = c0
+                        break
+                assert observed_ctrl0 is not None and abs(observed_ctrl0 - 0.25) < 1e-5
                 art0_links = [b for b in meta_msg["bodies"] if b["art_idx"] == 0]
                 last_link_idx = art0_links[-1]["link_idx"]
                 await ws.send(json.dumps({"cmd": "solve_ik", "art_idx": 0, "link_idx": last_link_idx, "pos": [0.4, 0.0, 0.5]}))

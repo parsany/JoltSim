@@ -16,6 +16,8 @@ JoltSim targets CPU-first robotics prototyping, vectorized parallel RL rollouts 
 pip install -e .
 # With Gymnasium VectorEnv & PyTorch CUDA RL extras:
 pip install -e ".[rl]"
+# With JoltSim Studio browser 3D UI (websockets):
+pip install -e ".[ui]"
 ```
 
 ## Quickstart
@@ -51,6 +53,32 @@ obs, rewards, terminated, truncated, infos = env.step(env.action_space.sample())
 w = joltsim.World()
 w.add_articulation(model.desc)
 q_sol = w.calculate_ik(0, len(model.link_names) - 3, target_pos=[0.45, 0.20, 0.45])
+```
+
+### JoltSim Studio (Browser 3D UI)
+Launch the interactive 3D inspector for any `World` or `VecWorld` (works locally or over SSH port-forwarding `ssh -L 8765:localhost:8765`):
+
+```python
+import joltsim
+from joltsim.viewer import launch
+
+w = joltsim.World()
+w.add_ground_plane()
+panda = joltsim.load_urdf(joltsim.get_asset_path("franka_panda/panda.urdf"), fixed_base=True)
+w.add_articulation(panda.desc)
+launch(w, port=8765)
+```
+
+Or run the bundled demo directly:
+```bash
+# Single Franka Panda + dynamic cube
+python examples/viewer_demo.py
+
+# 16-env VecWorld grid view
+python examples/viewer_demo.py --vec
+
+# Headless / SSH server (no auto-open browser)
+python examples/viewer_demo.py --no-browser --port 8765
 ```
 
 ## Benchmarks vs. PyBullet (16-core `x86_64`, `dt=1/60s`, `substeps=4` / `240 Hz`)
