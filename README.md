@@ -1,5 +1,66 @@
-# Pyjolt
-Python bindings for Jolt physics!
+# JoltSim
 
-check here (for now, its MIT license, okay):
-https://github.com/Evilpasture/Culverin
+A lightweight, `pip install`-able C++17 + Python (`nanobind`) robotics and reinforcement learning simulator powered by **Jolt Physics (v5.7.0)**.
+
+JoltSim targets CPU-first robotics prototyping, vectorized parallel RL rollouts (`VecWorld` / `gymnasium.vector.VectorEnv`), cluttered multi-body scenes, and optional async CUDA policy training via pinned host memory.
+
+## Key Features
+- **Multi-core vectorized stepping:** `VecWorld` steps $N$ isolated `PhysicsSystem` worlds in parallel across a persistent C++ thread pool with the Python GIL released.
+- **Zero-copy NumPy & CUDA bridge:** 64-byte aligned contiguous `qpos`, `qvel`, `ctrl`, `qfrc_motor`, `joint_error`, `body_pos`, `body_quat`, `contacts` (`CONTACT_DTYPE`), and `raycast_batch` (`RAY_HIT_DTYPE`) views, plus `joltsim.to_torch(arr, device="cuda")` (with `torch` and `gymnasium` strictly optional).
+- **Robotics-first joints & kinematics:** `SixDOFConstraint` implicit PD motors, explicit `MassProperties` & `OffsetCenterOfMassShape` link-frame alignment, URDF (`load_urdf`) + MJCF (`load_mjcf`) loaders, damped least-squares `calculate_ik()`, and `save_state()`/`load_state()`.
+- **Rigid-soft hybrid physics:** Jolt `SoftBodySharedSettings` / `SoftBodyCreationSettings` with zero-copy `(V, 3)` vertex views.
+
+## Installation
+
+```bash
+pip install -e .
+# With Gymnasium VectorEnv & PyTorch CUDA RL extras:
+pip install -e ".[rl]"
+```
+
+## Quickstart
+
+### Load a URDF / MJCF & Step Parallel Environments
+```python
+import numpy as np
+import joltsim
+
+model = joltsim.load_urdf(joltsim.get_asset_path("franka_panda/panda.urdf"), fixed_base=True)
+vw = joltsim.VecWorld(num_envs=32)
+vw.add_ground_plane(z=-0.01)
+vw.add_articulation(model.desc)
+vw.optimize_broadphase()
+
+vw.ctrl[:] = np.array([0.0, -0.4, 0.0, -1.8, 0.0, 1.4, 0.7, 0.03, 0.03], dtype=np.float32)
+for _ in range(120):
+    vw.step(1.0 / 60.0, substeps=4)
+
+print("qpos shape:", vw.qpos.shape, "max joint sep (mm):", np.max(vw.joint_error) * 1000.0)
+```
+
+### Gymnasium `VectorEnv` & Inverse Kinematics
+```python
+import joltsim
+import joltsim.envs as jenvs
+
+env = jenvs.make("PandaReach-v0", num_envs=32)
+obs, _ = env.reset(seed=0)
+obs, rewards, terminated, truncated, infos = env.step(env.action_space.sample())
+
+# Damped Least-Squares IK on World
+w = joltsim.World()
+w.add_articulation(model.desc)
+q_sol = w.calculate_ik(0, len(model.link_names) - 3, target_pos=[0.45, 0.20, 0.45])
+```
+
+## Benchmarks vs. PyBullet (16-core `x86_64`, `dt=1/60s`, `substeps=4` / `240 Hz`)
+
+| Scene | Envs | JoltSim (steps/s) | PyBullet-1Proc | PyBullet-MultiProc (16w) | Speedup vs MP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `panda` (9 DoF) | 32 | 66,936 | — | 36,797 | 1.82x |
+| `panda` (9 DoF) | 64 | 61,474 | — | 17,029 | 3.61x |
+| `a1` (12 DoF) | 32 | 37,958 | — | 12,500 | 3.04x |
+| `clutter` (Panda + 100 objs) | 64 | 10,869 | — | 1,676 | **6.48x** |
+
+- **Stability:** Franka Panda steady-state joint anchor separation is **0.037–0.046 mm** across 0x–20x payloads; Unitree A1 10s stand+trot steady separation is **0.390 mm**.
+- **CUDA PPO (`PandaReach-v0`, 32 envs, RTX 3070 Ti):** **8,594 SPS** end-to-end (`examples/train_ppo.py`).

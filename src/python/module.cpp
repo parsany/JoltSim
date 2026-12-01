@@ -135,6 +135,11 @@ NB_MODULE(_core, m) {
         .value("Position", joltsim::MotorMode::Position)
         .value("Velocity", joltsim::MotorMode::Velocity);
 
+    nb::enum_<joltsim::SoftBendType>(m, "SoftBendType")
+        .value("None", joltsim::SoftBendType::None)
+        .value("Distance", joltsim::SoftBendType::Distance)
+        .value("Dihedral", joltsim::SoftBendType::Dihedral);
+
     nb::class_<joltsim::SolverConfig>(m, "SolverConfig")
         .def(nb::init<>())
         .def_rw("num_velocity_steps", &joltsim::SolverConfig::num_velocity_steps)
@@ -228,6 +233,30 @@ NB_MODULE(_core, m) {
         .def_rw("disable_adjacent_collisions", &joltsim::ArticulationDesc::disable_adjacent_collisions)
         .def_rw("fixed_base", &joltsim::ArticulationDesc::fixed_base);
 
+    nb::class_<joltsim::SoftBodyDesc>(m, "SoftBodyDesc")
+        .def(nb::init<>())
+        .def_rw("name", &joltsim::SoftBodyDesc::name)
+        .def_prop_rw("pos",
+            [](const joltsim::SoftBodyDesc& s) { return vec3_to_arr(s.pos); },
+            [](joltsim::SoftBodyDesc& s, const std::array<float, 3>& a) { arr_to_vec3(a, s.pos); })
+        .def_prop_rw("quat",
+            [](const joltsim::SoftBodyDesc& s) { return quat_to_arr(s.quat); },
+            [](joltsim::SoftBodyDesc& s, const std::array<float, 4>& a) { arr_to_quat(a, s.quat); })
+        .def_rw("vertices", &joltsim::SoftBodyDesc::vertices)
+        .def_rw("inv_masses", &joltsim::SoftBodyDesc::inv_masses)
+        .def_rw("faces", &joltsim::SoftBodyDesc::faces)
+        .def_rw("compliance", &joltsim::SoftBodyDesc::compliance)
+        .def_rw("shear_compliance", &joltsim::SoftBodyDesc::shear_compliance)
+        .def_rw("bend_compliance", &joltsim::SoftBodyDesc::bend_compliance)
+        .def_rw("bend_type", &joltsim::SoftBodyDesc::bend_type)
+        .def_rw("num_iterations", &joltsim::SoftBodyDesc::num_iterations)
+        .def_rw("linear_damping", &joltsim::SoftBodyDesc::linear_damping)
+        .def_rw("friction", &joltsim::SoftBodyDesc::friction)
+        .def_rw("restitution", &joltsim::SoftBodyDesc::restitution)
+        .def_rw("pressure", &joltsim::SoftBodyDesc::pressure)
+        .def_rw("vertex_radius", &joltsim::SoftBodyDesc::vertex_radius)
+        .def_rw("faces_double_sided", &joltsim::SoftBodyDesc::faces_double_sided);
+
     nb::class_<joltsim::World>(m, "World")
         .def(nb::init<const joltsim::SolverConfig&, uint32_t>(),
              nb::arg("config") = joltsim::SolverConfig{}, nb::arg("num_threads") = 1)
@@ -235,6 +264,19 @@ NB_MODULE(_core, m) {
              nb::arg("z") = 0.0f, nb::arg("friction") = 0.8f, nb::arg("restitution") = 0.0f)
         .def("add_body", &joltsim::World::add_body, nb::arg("desc"))
         .def("add_articulation", &joltsim::World::add_articulation, nb::arg("desc"))
+        .def("add_soft_body", &joltsim::World::add_soft_body, nb::arg("desc"))
+        .def("soft_body_vertices", [](joltsim::World& w, uint32_t sb_idx) {
+            return FloatArray2D(w.soft_body_vertices_data(sb_idx), {w.soft_body_vertex_count(sb_idx), 3});
+        }, nb::arg("sb_idx"), nb::rv_policy::reference_internal)
+        .def("soft_body_faces", [](const joltsim::World& w, uint32_t sb_idx) {
+            return nb::ndarray<nb::numpy, const uint32_t, nb::ndim<2>, nb::c_contig>(
+                w.soft_body_faces_data(sb_idx), {w.soft_body_face_count(sb_idx), 3});
+        }, nb::arg("sb_idx"), nb::rv_policy::reference_internal)
+        .def("set_soft_body_vertex_inv_mass", &joltsim::World::set_soft_body_vertex_inv_mass,
+             nb::arg("sb_idx"), nb::arg("vert_idx"), nb::arg("inv_mass"))
+        .def("set_soft_body_pressure", &joltsim::World::set_soft_body_pressure,
+             nb::arg("sb_idx"), nb::arg("pressure"))
+        .def_prop_ro("num_soft_bodies", &joltsim::World::num_soft_bodies)
         .def("set_gravity", &joltsim::World::set_gravity, nb::arg("x"), nb::arg("y"), nb::arg("z"))
         .def("set_solver_config", &joltsim::World::set_solver_config, nb::arg("config"))
         .def("get_solver_config", &joltsim::World::get_solver_config)

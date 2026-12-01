@@ -1,11 +1,7 @@
-from pathlib import Path
 import numpy as np
 import joltsim
 
-A1_URDF = (
-    Path(__file__).resolve().parents[2]
-    / "bullet3/examples/pybullet/gym/pybullet_data/a1/a1.urdf"
-)
+A1_URDF = joltsim.get_asset_path("a1/a1.urdf")
 
 
 def test_load_and_stand_a1():

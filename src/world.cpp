@@ -18,6 +18,9 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
+#include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -675,6 +678,24 @@ void World::sync_buffers(float substep_dt) {
         body_angvel_[i * 3 + 1] = av.GetY();
         body_angvel_[i * 3 + 2] = av.GetZ();
     }
+
+    for (auto& sb : soft_bodies_) {
+        JPH::BodyLockRead lock(lock_iface, sb.id);
+        if (!lock.Succeeded()) {
+            continue;
+        }
+        const JPH::Body& b = lock.GetBody();
+        const JPH::RMat44 com_tf = b.GetCenterOfMassTransform();
+        const auto* mp = static_cast<const JPH::SoftBodyMotionProperties*>(b.GetMotionPropertiesUnchecked());
+        const auto& verts = mp->GetVertices();
+        const uint32_t nv = std::min(sb.num_vertices, static_cast<uint32_t>(verts.size()));
+        for (uint32_t vi = 0; vi < nv; ++vi) {
+            const JPH::RVec3 wp = com_tf * verts[vi].mPosition;
+            sb.vertices_world[vi * 3 + 0] = static_cast<float>(wp.GetX());
+            sb.vertices_world[vi * 3 + 1] = static_cast<float>(wp.GetY());
+            sb.vertices_world[vi * 3 + 2] = static_cast<float>(wp.GetZ());
+        }
+    }
 }
 
 void World::reset() {
@@ -923,6 +944,140 @@ void World::load_state(const std::string& data) {
 
     contact_count_.store(0, std::memory_order_relaxed);
     sync_buffers(last_substep_dt_);
+}
+
+uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
+    if (desc.vertices.empty() || (desc.vertices.size() % 3) != 0) {
+        throw std::invalid_argument("SoftBodyDesc.vertices must be non-empty flat xyz");
+    }
+    if ((desc.faces.size() % 3) != 0) {
+        throw std::invalid_argument("SoftBodyDesc.faces must be a multiple of 3");
+    }
+    const uint32_t nv = static_cast<uint32_t>(desc.vertices.size() / 3);
+    const uint32_t nf = static_cast<uint32_t>(desc.faces.size() / 3);
+
+    JPH::Ref<JPH::SoftBodySharedSettings> shared = new JPH::SoftBodySharedSettings();
+    shared->mVertices.reserve(nv);
+    for (uint32_t i = 0; i < nv; ++i) {
+        const float inv_m = (i < desc.inv_masses.size()) ? desc.inv_masses[i] : 1.0f;
+        shared->mVertices.emplace_back(
+            JPH::Float3(desc.vertices[i * 3 + 0], desc.vertices[i * 3 + 1], desc.vertices[i * 3 + 2]),
+            JPH::Float3(0.0f, 0.0f, 0.0f),
+            inv_m);
+    }
+    shared->mFaces.reserve(nf);
+    for (uint32_t i = 0; i < nf; ++i) {
+        JPH::SoftBodySharedSettings::Face f(desc.faces[i * 3 + 0], desc.faces[i * 3 + 1], desc.faces[i * 3 + 2]);
+        if (!f.IsDegenerate()) {
+            shared->AddFace(f);
+        }
+    }
+
+    JPH::SoftBodySharedSettings::VertexAttributes va(
+        desc.compliance, desc.shear_compliance, desc.bend_compliance);
+    JPH::SoftBodySharedSettings::EBendType bt = JPH::SoftBodySharedSettings::EBendType::Distance;
+    if (desc.bend_type == SoftBendType::None) {
+        bt = JPH::SoftBodySharedSettings::EBendType::None;
+    } else if (desc.bend_type == SoftBendType::Dihedral) {
+        bt = JPH::SoftBodySharedSettings::EBendType::Dihedral;
+    }
+    shared->CreateConstraints(&va, 1, bt);
+    shared->Optimize();
+
+    JPH::SoftBodyCreationSettings sbcs(
+        shared.GetPtr(),
+        JPH::RVec3(desc.pos[0], desc.pos[1], desc.pos[2]),
+        to_jph_quat(desc.quat),
+        Layers::MOVING);
+    sbcs.mNumIterations = desc.num_iterations;
+    sbcs.mLinearDamping = desc.linear_damping;
+    sbcs.mFriction = desc.friction;
+    sbcs.mRestitution = desc.restitution;
+    sbcs.mPressure = desc.pressure;
+    sbcs.mVertexRadius = desc.vertex_radius;
+    sbcs.mFacesDoubleSided = desc.faces_double_sided;
+    sbcs.mAllowSleeping = config_.allow_sleeping;
+
+    JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
+    JPH::BodyID bid = bi.CreateAndAddSoftBody(sbcs, JPH::EActivation::Activate);
+    if (bid.IsInvalid()) {
+        throw std::runtime_error("CreateAndAddSoftBody failed for '" + desc.name + "'");
+    }
+
+    SoftBodyRuntime rt;
+    rt.id = bid;
+    rt.num_vertices = nv;
+    rt.num_faces = static_cast<uint32_t>(shared->mFaces.size());
+    if (!rt.vertices_world.allocate(static_cast<size_t>(nv) * 3) ||
+        !rt.faces.allocate(static_cast<size_t>(rt.num_faces) * 3)) {
+        throw std::bad_alloc();
+    }
+    for (uint32_t i = 0; i < rt.num_faces; ++i) {
+        rt.faces[i * 3 + 0] = shared->mFaces[i].mVertex[0];
+        rt.faces[i * 3 + 1] = shared->mFaces[i].mVertex[1];
+        rt.faces[i * 3 + 2] = shared->mFaces[i].mVertex[2];
+    }
+
+    const uint32_t sb_idx = static_cast<uint32_t>(soft_bodies_.size());
+    soft_bodies_.push_back(std::move(rt));
+    broadphase_dirty_ = true;
+    has_initial_snapshot_ = false;
+    sync_buffers(last_substep_dt_);
+    return sb_idx;
+}
+
+uint32_t World::soft_body_vertex_count(uint32_t sb_idx) const {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].num_vertices;
+}
+
+uint32_t World::soft_body_face_count(uint32_t sb_idx) const {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].num_faces;
+}
+
+float* World::soft_body_vertices_data(uint32_t sb_idx) {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].vertices_world.data();
+}
+
+const uint32_t* World::soft_body_faces_data(uint32_t sb_idx) const {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].faces.data();
+}
+
+void World::set_soft_body_vertex_inv_mass(uint32_t sb_idx, uint32_t vert_idx, float inv_mass) {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    const auto& sb = soft_bodies_[sb_idx];
+    if (vert_idx >= sb.num_vertices) {
+        throw std::out_of_range("vert_idx out of range");
+    }
+    JPH::BodyLockWrite lock(physics_system_->GetBodyLockInterface(), sb.id);
+    if (lock.Succeeded()) {
+        auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
+        mp->GetVertex(vert_idx).mInvMass = inv_mass;
+    }
+}
+
+void World::set_soft_body_pressure(uint32_t sb_idx, float pressure) {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    JPH::BodyLockWrite lock(physics_system_->GetBodyLockInterface(), soft_bodies_[sb_idx].id);
+    if (lock.Succeeded()) {
+        auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
+        mp->SetPressure(pressure);
+    }
 }
 
 } // namespace joltsim

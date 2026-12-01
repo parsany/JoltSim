@@ -7,12 +7,8 @@ import gymnasium as gym
 import numpy as np
 
 import joltsim
+from joltsim.assets import get_asset_path
 from joltsim.gym import JoltVectorEnv
-
-_DEFAULT_PANDA_URDF = (
-    Path(__file__).resolve().parents[4]
-    / "bullet3/examples/pybullet/gym/pybullet_data/franka_panda/panda.urdf"
-)
 
 
 class PandaReachEnv(JoltVectorEnv):
@@ -22,9 +18,11 @@ class PandaReachEnv(JoltVectorEnv):
         self,
         num_envs: int = 16,
         num_threads: int = 0,
-        urdf_path: str | Path = _DEFAULT_PANDA_URDF,
+        urdf_path: str | Path | None = None,
         max_episode_steps: int = 150,
     ) -> None:
+        if urdf_path is None:
+            urdf_path = get_asset_path("franka_panda/panda.urdf")
         cfg = joltsim.SolverConfig()
         cfg.num_velocity_steps = 16
         cfg.num_position_steps = 4

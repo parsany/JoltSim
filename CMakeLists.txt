@@ -9,12 +9,25 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 option(JOLTSIM_DOUBLE_PRECISION "Use double precision math in JoltPhysics" OFF)
 option(JOLTSIM_CROSS_PLATFORM_DETERMINISTIC "Enable cross-platform determinism in JoltPhysics" ON)
 
-# Resolve local workspace JoltPhysics first (no network FetchContent during local builds)
+# Resolve local workspace JoltPhysics first, then extern/JoltPhysics, then FetchContent v5.7.0
 if(NOT JOLTSIM_JOLT_DIR)
   if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../JoltPhysics/Build/CMakeLists.txt")
     set(JOLTSIM_JOLT_DIR "${CMAKE_CURRENT_LIST_DIR}/../JoltPhysics" CACHE PATH "Path to JoltPhysics root")
+  elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/extern/JoltPhysics/Build/CMakeLists.txt")
+    set(JOLTSIM_JOLT_DIR "${CMAKE_CURRENT_LIST_DIR}/extern/JoltPhysics" CACHE PATH "Path to JoltPhysics root")
   else()
-    message(FATAL_ERROR "JOLTSIM_JOLT_DIR not set and ../JoltPhysics not found.")
+    include(FetchContent)
+    FetchContent_Declare(
+      JoltPhysics
+      GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+      GIT_TAG v5.7.0
+      GIT_SHALLOW TRUE
+    )
+    FetchContent_GetProperties(JoltPhysics)
+    if(NOT joltphysics_POPULATED)
+      FetchContent_Populate(JoltPhysics)
+    endif()
+    set(JOLTSIM_JOLT_DIR "${joltphysics_SOURCE_DIR}" CACHE PATH "Path to JoltPhysics root")
   endif()
 endif()
 

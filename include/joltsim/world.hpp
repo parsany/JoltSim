@@ -35,6 +35,7 @@ public:
     uint32_t add_ground_plane(float y = 0.0f, float friction = 0.8f, float restitution = 0.0f);
     uint32_t add_body(const BodyDesc& desc);
     uint32_t add_articulation(const ArticulationDesc& desc);
+    uint32_t add_soft_body(const SoftBodyDesc& desc);
 
     void set_gravity(float x, float y, float z);
     void set_solver_config(const SolverConfig& cfg);
@@ -82,7 +83,16 @@ public:
     void load_state(const std::string& data);
 
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
+    uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
     uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
+
+    // Soft body accessors
+    uint32_t soft_body_vertex_count(uint32_t sb_idx) const;
+    uint32_t soft_body_face_count(uint32_t sb_idx) const;
+    float* soft_body_vertices_data(uint32_t sb_idx);
+    const uint32_t* soft_body_faces_data(uint32_t sb_idx) const;
+    void set_soft_body_vertex_inv_mass(uint32_t sb_idx, uint32_t vert_idx, float inv_mass);
+    void set_soft_body_pressure(uint32_t sb_idx, float pressure);
     uint32_t nq() const { return total_nq_; }
     uint32_t nv() const { return total_nv_; }
     uint32_t nu() const { return total_nu_; }
@@ -155,6 +165,15 @@ private:
     std::atomic<uint32_t> contact_count_{0};
     std::unique_ptr<WorldStepListener> step_listener_;
     std::unique_ptr<WorldContactListener> contact_listener_;
+
+    struct SoftBodyRuntime {
+        JPH::BodyID id;
+        uint32_t num_vertices = 0;
+        uint32_t num_faces = 0;
+        AlignedBuffer<float, 64> vertices_world;
+        AlignedBuffer<uint32_t, 64> faces;
+    };
+    std::vector<SoftBodyRuntime> soft_bodies_;
 
     AlignedBuffer<RayHit, 32> ray_hits_;
     uint32_t last_ray_count_ = 0;

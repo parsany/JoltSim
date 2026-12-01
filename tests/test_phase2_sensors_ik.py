@@ -1,11 +1,7 @@
-from pathlib import Path
 import numpy as np
 import joltsim
 
-PANDA_URDF = (
-    Path(__file__).resolve().parents[2]
-    / "bullet3/examples/pybullet/gym/pybullet_data/franka_panda/panda.urdf"
-)
+PANDA_URDF = joltsim.get_asset_path("franka_panda/panda.urdf")
 
 
 def test_world_and_vec_contacts():

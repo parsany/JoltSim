@@ -23,6 +23,7 @@ cmake.args = [
 ]
 wheel.packages = ["python/joltsim"]
 wheel.install-dir = "joltsim"
+sdist.include = ["CMakeLists.txt", "include/**", "src/**", "python/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

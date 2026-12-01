@@ -127,4 +127,30 @@ struct ArticulationDesc {
     bool fixed_base = false;
 };
 
+enum class SoftBendType : uint8_t {
+    None = 0,
+    Distance = 1,
+    Dihedral = 2,
+};
+
+struct SoftBodyDesc {
+    std::string name;
+    float pos[3] = {0.0f, 0.0f, 0.0f};
+    float quat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::vector<float> vertices;   // flat xyz (3 * V)
+    std::vector<float> inv_masses; // optional per-vertex inv_mass (V), 0 = pinned
+    std::vector<uint32_t> faces;   // triangle indices (3 * F)
+    float compliance = 1e-4f;
+    float shear_compliance = 1e-4f;
+    float bend_compliance = 1e-3f;
+    SoftBendType bend_type = SoftBendType::Distance;
+    uint32_t num_iterations = 8;
+    float linear_damping = 0.1f;
+    float friction = 0.4f;
+    float restitution = 0.0f;
+    float pressure = 0.0f;
+    float vertex_radius = 0.01f;
+    bool faces_double_sided = true;
+};
+
 } // namespace joltsim
