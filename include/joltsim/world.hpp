@@ -1,0 +1,125 @@
+#pragma once
+
+#include "joltsim/aligned_buffer.hpp"
+#include "joltsim/articulation.hpp"
+#include "joltsim/jolt_context.hpp"
+#include "joltsim/types.hpp"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace joltsim {
+
+/// Build a Jolt Shape from a BodyDesc (handling Y/Z cylinder/capsule rotation and OffsetCenterOfMass).
+JPH::RefConst<JPH::Shape> build_body_shape(const BodyDesc& desc, std::string& out_error);
+
+class World {
+public:
+    explicit World(const SolverConfig& cfg = SolverConfig{}, uint32_t num_threads = 1);
+    ~World();
+
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+
+    uint32_t add_ground_plane(float y = 0.0f, float friction = 0.8f, float restitution = 0.0f);
+    uint32_t add_body(const BodyDesc& desc);
+    uint32_t add_articulation(const ArticulationDesc& desc);
+
+    void set_gravity(float x, float y, float z);
+    void set_solver_config(const SolverConfig& cfg);
+    SolverConfig get_solver_config() const { return config_; }
+
+    void optimize_broadphase();
+
+    /// Step the world using internal allocator/job system.
+    uint32_t step(float dt, int substeps = 1);
+
+    /// Step the world using caller-supplied worker allocator & job system (used by VecWorld).
+    uint32_t step_with(float dt, int substeps, JPH::TempAllocator* temp_alloc, JPH::JobSystem* job_sys);
+
+    void reset();
+    void sync_buffers(float substep_dt);
+
+    void set_articulation_motor_config(uint32_t art_idx, uint32_t joint_idx, const MotorConfig& motor);
+    void set_articulation_state(uint32_t art_idx, const float* qpos_in, const float* qvel_in);
+
+    uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
+    uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
+    uint32_t nq() const { return total_nq_; }
+    uint32_t nv() const { return total_nv_; }
+    uint32_t nu() const { return total_nu_; }
+    uint32_t num_joints() const { return total_joints_; }
+
+    // Contiguous 64-byte aligned buffers
+    float* qpos_data() { return qpos_.data(); }
+    float* qvel_data() { return qvel_.data(); }
+    float* ctrl_data() { return ctrl_.data(); }
+    float* qfrc_data() { return qfrc_.data(); }
+    float* joint_error_data() { return joint_error_.data(); }
+    float* body_pos_data() { return body_pos_.data(); }
+    float* body_quat_data() { return body_quat_.data(); }
+    float* body_linvel_data() { return body_linvel_.data(); }
+    float* body_angvel_data() { return body_angvel_.data(); }
+
+    const float* qpos_data() const { return qpos_.data(); }
+    const float* qvel_data() const { return qvel_.data(); }
+    const float* ctrl_data() const { return ctrl_.data(); }
+    const float* qfrc_data() const { return qfrc_.data(); }
+    const float* joint_error_data() const { return joint_error_.data(); }
+    const float* body_pos_data() const { return body_pos_.data(); }
+    const float* body_quat_data() const { return body_quat_.data(); }
+    const float* body_linvel_data() const { return body_linvel_.data(); }
+    const float* body_angvel_data() const { return body_angvel_.data(); }
+
+private:
+    void reallocate_buffers();
+    void apply_solver_settings();
+
+    SolverConfig config_;
+    BPLayerInterfaceImpl bp_layer_interface_;
+    ObjectVsBroadPhaseLayerFilterImpl obj_vs_bp_filter_;
+    ObjectLayerPairFilterImpl obj_layer_filter_;
+
+    std::unique_ptr<JPH::PhysicsSystem> physics_system_;
+    std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> temp_allocator_;
+    std::unique_ptr<JPH::JobSystem> job_system_;
+
+    struct BodyInitialState {
+        JPH::RVec3 pos;
+        JPH::Quat quat;
+        bool is_static = false;
+    };
+    std::vector<JPH::BodyID> body_ids_;
+    std::vector<BodyInitialState> initial_bodies_;
+    std::vector<ArticulationRuntime> articulations_;
+
+    uint32_t total_nq_ = 0;
+    uint32_t total_nv_ = 0;
+    uint32_t total_nu_ = 0;
+    uint32_t total_joints_ = 0;
+    uint32_t next_collision_group_id_ = 1;
+    bool broadphase_dirty_ = false;
+    bool has_initial_snapshot_ = false;
+    std::unique_ptr<JPH::StateRecorderImpl> initial_snapshot_;
+    float last_substep_dt_ = 1.0f / 240.0f;
+
+    AlignedBuffer<float, 64> qpos_;
+    AlignedBuffer<float, 64> qvel_;
+    AlignedBuffer<float, 64> ctrl_;
+    AlignedBuffer<float, 64> qfrc_;
+    AlignedBuffer<float, 64> joint_error_;
+    AlignedBuffer<float, 64> body_pos_;
+    AlignedBuffer<float, 64> body_quat_;
+    AlignedBuffer<float, 64> body_linvel_;
+    AlignedBuffer<float, 64> body_angvel_;
+};
+
+} // namespace joltsim

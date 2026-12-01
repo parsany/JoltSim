@@ -1,0 +1,98 @@
+[
+  {
+    "scene": "panda",
+    "envs": 1,
+    "joltsim_sps": 13474.492112252992,
+    "pybullet_single_sps": 7395.471937701146,
+    "pybullet_mp_sps": 7830.595097570922,
+    "speedup_vs_mp": 1.7207494378598156
+  },
+  {
+    "scene": "panda",
+    "envs": 8,
+    "joltsim_sps": 58849.36688730282,
+    "pybullet_single_sps": 7109.2333256624515,
+    "pybullet_mp_sps": 36938.11045355303,
+    "speedup_vs_mp": 1.593188340299691
+  },
+  {
+    "scene": "panda",
+    "envs": 32,
+    "joltsim_sps": 66936.05500417599,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 36796.5570552233,
+    "speedup_vs_mp": 1.819084728598932
+  },
+  {
+    "scene": "panda",
+    "envs": 64,
+    "joltsim_sps": 61474.005748101066,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 17028.56368879883,
+    "speedup_vs_mp": 3.6100523139563365
+  },
+  {
+    "scene": "a1",
+    "envs": 1,
+    "joltsim_sps": 4516.253374789788,
+    "pybullet_single_sps": 1422.4364500320767,
+    "pybullet_mp_sps": 1842.3928025741725,
+    "speedup_vs_mp": 2.4512977734605372
+  },
+  {
+    "scene": "a1",
+    "envs": 8,
+    "joltsim_sps": 20316.066700055424,
+    "pybullet_single_sps": 1832.4087542699378,
+    "pybullet_mp_sps": 11947.22129762039,
+    "speedup_vs_mp": 1.7004846728755174
+  },
+  {
+    "scene": "a1",
+    "envs": 32,
+    "joltsim_sps": 37958.4140543747,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 12499.935571632197,
+    "speedup_vs_mp": 3.0366887762620864
+  },
+  {
+    "scene": "a1",
+    "envs": 64,
+    "joltsim_sps": 36945.63251567417,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 13868.244090421435,
+    "speedup_vs_mp": 2.664045446185354
+  },
+  {
+    "scene": "clutter",
+    "envs": 1,
+    "joltsim_sps": 1524.9773253387696,
+    "pybullet_single_sps": 536.4787310220272,
+    "pybullet_mp_sps": 533.7886080451214,
+    "speedup_vs_mp": 2.856893726008223
+  },
+  {
+    "scene": "clutter",
+    "envs": 8,
+    "joltsim_sps": 8265.330669368328,
+    "pybullet_single_sps": 534.6120810586619,
+    "pybullet_mp_sps": 2729.354540880638,
+    "speedup_vs_mp": 3.028309640821336
+  },
+  {
+    "scene": "clutter",
+    "envs": 32,
+    "joltsim_sps": 9633.373609028667,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 2636.90278687357,
+    "speedup_vs_mp": 3.6532911478509322
+  },
+  {
+    "scene": "clutter",
+    "envs": 64,
+    "joltsim_sps": 10869.267641686274,
+    "pybullet_single_sps": null,
+    "pybullet_mp_sps": 1676.2979978952085,
+    "speedup_vs_mp": 6.484090331989856
+  }
+]

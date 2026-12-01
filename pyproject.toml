@@ -1,13 +1,25 @@
 [build-system]
-requires = ["scikit-build-core", "nanobind>=2.0.0"]
+requires = ["scikit-build-core>=0.10.0", "nanobind>=2.4.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "pyjolt"
-version = "0.0.1"
-description = "Python bindings for JoltPhysics using nanobind"
-requires-python = ">=3.8"
-dependencies = []
+name = "joltsim"
+version = "0.1.0"
+description = "CPU-first vectorized robotics and RL simulator powered by Jolt Physics"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["numpy>=1.26"]
 
 [tool.scikit-build]
-cmake.version = ">=3.15"
+cmake.build-type = "Release"
+cmake.args = [
+  "-GNinja",
+  "-DJOLTSIM_DOUBLE_PRECISION=OFF",
+  "-DJOLTSIM_CROSS_PLATFORM_DETERMINISTIC=ON",
+]
+wheel.packages = ["python/joltsim"]
+wheel.install-dir = "joltsim"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

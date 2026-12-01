@@ -1,54 +1,68 @@
-cmake_minimum_required(VERSION 3.15)
-project(pyjolt LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.20)
+project(joltsim LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Find Python explicitly to ensure headers are available
-find_package(Python 3.8 COMPONENTS Interpreter Development.Module REQUIRED)
+option(JOLTSIM_DOUBLE_PRECISION "Use double precision math in JoltPhysics" OFF)
+option(JOLTSIM_CROSS_PLATFORM_DETERMINISTIC "Enable cross-platform determinism in JoltPhysics" ON)
 
-# Fetch nanobind
-include(FetchContent)
-FetchContent_Declare(
-  nanobind
-  GIT_REPOSITORY https://github.com/wjakob/nanobind.git
-  GIT_TAG        v2.4.0
+# Resolve local workspace JoltPhysics first (no network FetchContent during local builds)
+if(NOT JOLTSIM_JOLT_DIR)
+  if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../JoltPhysics/Build/CMakeLists.txt")
+    set(JOLTSIM_JOLT_DIR "${CMAKE_CURRENT_LIST_DIR}/../JoltPhysics" CACHE PATH "Path to JoltPhysics root")
+  else()
+    message(FATAL_ERROR "JOLTSIM_JOLT_DIR not set and ../JoltPhysics not found.")
+  endif()
+endif()
+
+# Configure JoltPhysics options BEFORE add_subdirectory
+set(DOUBLE_PRECISION ${JOLTSIM_DOUBLE_PRECISION} CACHE BOOL "" FORCE)
+set(CROSS_PLATFORM_DETERMINISTIC ${JOLTSIM_CROSS_PLATFORM_DETERMINISTIC} CACHE BOOL "" FORCE)
+set(OBJECT_LAYER_BITS 16 CACHE STRING "" FORCE)
+set(CPP_RTTI_ENABLED OFF CACHE BOOL "" FORCE)
+set(CPP_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(JPH_USE_DX12 OFF CACHE BOOL "" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
+set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
+
+add_subdirectory("${JOLTSIM_JOLT_DIR}/Build" "${CMAKE_CURRENT_BINARY_DIR}/jolt_build" EXCLUDE_FROM_ALL)
+
+# Python & nanobind
+find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
+execute_process(
+  COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  OUTPUT_VARIABLE nanobind_ROOT
 )
-FetchContent_MakeAvailable(nanobind)
+find_package(nanobind CONFIG REQUIRED)
 
-# Fetch JoltPhysics into local joltengine folder
-FetchContent_Declare(
-  JoltPhysics
-  GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
-  GIT_TAG        master
-  SOURCE_DIR     "${CMAKE_CURRENT_LIST_DIR}/joltengine"
-)
-FetchContent_MakeAvailable(JoltPhysics)
-
-# Configure Jolt options
-option(USE_SSE4_2 "Enable SSE4.2" ON)
-option(TARGET_UNIT_TESTS "Build Unit Tests" OFF)
-option(TARGET_HELLO_WORLD "Build Hello World" OFF)
-option(TARGET_PERFORMANCE_TEST "Build Performance Test" OFF)
-option(TARGET_SAMPLES "Build Samples" OFF)
-option(TARGET_VIEWER "Build JoltViewer" OFF)
-
-set(PHYSICS_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/joltengine")
-
-# Include Jolt
-include("${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake")
-
-# Definte PyJolt module
-nanobind_add_module(pyjolt 
-  src/main.cpp
-  src/bindings/math_bindings.cpp
-  src/bindings/physics_bindings.cpp
-  src/bindings/shape_bindings.cpp
+nanobind_add_module(_core
+  src/jolt_context.cpp
+  src/articulation.cpp
+  src/world.cpp
+  src/vec_world.cpp
+  src/python/module.cpp
 )
 
-# Link Jolt
-target_link_libraries(pyjolt PRIVATE Jolt)
+target_include_directories(_core PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/include"
+  "${JOLTSIM_JOLT_DIR}"
+)
 
-# Include directories
-target_include_directories(pyjolt PRIVATE "${PHYSICS_REPO_ROOT}")
+target_link_libraries(_core PRIVATE Jolt)
+
+if(NOT MSVC)
+  target_compile_options(_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+install(TARGETS _core LIBRARY DESTINATION .)

@@ -1,0 +1,106 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace joltsim {
+
+struct SolverConfig {
+    uint32_t num_velocity_steps = 16;
+    uint32_t num_position_steps = 4;
+    float baumgarte = 0.2f;
+    float penetration_slop = 0.005f;
+    float speculative_contact_distance = 0.01f;
+    float max_penetration_distance = 0.2f;
+    bool allow_sleeping = false;
+    bool constraint_warm_start = true;
+    uint32_t max_bodies = 1024;
+    uint32_t max_body_pairs = 8192;
+    uint32_t max_contact_constraints = 4096;
+};
+
+enum class ShapeType : uint8_t {
+    Box = 0,
+    Sphere = 1,
+    Capsule = 2,
+    Cylinder = 3,
+    ConvexHull = 4,
+    Mesh = 5,
+};
+
+enum class JointType : uint8_t {
+    Revolute = 0,
+    Continuous = 1,
+    Prismatic = 2,
+    Fixed = 3,
+};
+
+enum class MotorMode : uint8_t {
+    Off = 0,
+    Position = 1,
+    Velocity = 2,
+};
+
+struct MotorConfig {
+    MotorMode mode = MotorMode::Position;
+    float kp = 100.0f;
+    float kd = 10.0f;
+    float max_effort = 100.0f;
+    float max_friction = 0.0f;
+};
+
+struct ShapeDesc {
+    ShapeType type = ShapeType::Box;
+    float half_extents[3] = {0.5f, 0.5f, 0.5f};
+    float radius = 0.5f;
+    float half_height = 0.5f;
+    float convex_radius = 0.01f;
+    float local_pos[3] = {0.0f, 0.0f, 0.0f};
+    float local_quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // x, y, z, w
+    std::vector<float> vertices;                     // flat xyz
+    std::vector<uint32_t> indices;                   // triangle indices for Mesh
+};
+
+struct BodyDesc {
+    std::string name;
+    bool is_static = false;
+    float pos[3] = {0.0f, 0.0f, 0.0f};
+    float quat[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // x, y, z, w
+    float mass = 1.0f;
+    bool has_explicit_inertia = false;
+    float com_offset[3] = {0.0f, 0.0f, 0.0f};
+    float inertia_3x3[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; // row-major in link frame
+    float inertia_scale = 1.0f;
+    float min_inertia_diag = 0.0f;
+    float friction = 0.5f;
+    float restitution = 0.0f;
+    float linear_damping = 0.0f;
+    float angular_damping = 0.0f;
+    std::vector<ShapeDesc> collision_shapes;
+};
+
+struct JointDesc {
+    std::string name;
+    JointType type = JointType::Revolute;
+    uint32_t parent_link_idx = 0;
+    uint32_t child_link_idx = 0;
+    float anchor_world[3] = {0.0f, 0.0f, 0.0f};
+    float axis_world[3] = {0.0f, 0.0f, 1.0f};
+    float lower_limit = -3.14159265f;
+    float upper_limit = 3.14159265f;
+    uint32_t velocity_steps_override = 0;
+    uint32_t position_steps_override = 0;
+    MotorConfig motor;
+};
+
+struct ArticulationDesc {
+    std::vector<BodyDesc> links;
+    std::vector<JointDesc> joints;
+    std::vector<std::pair<uint32_t, uint32_t>> disabled_collision_pairs;
+    bool disable_adjacent_collisions = true;
+    bool fixed_base = false;
+};
+
+} // namespace joltsim
