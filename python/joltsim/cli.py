@@ -14,7 +14,7 @@ def _cmd_info() -> int:
     try:
         ver = version("joltsim")
     except PackageNotFoundError:
-        ver = "0.1.0-dev"
+        ver = getattr(joltsim, "__version__", "unknown")
 
     extras = {}
     for name, mod in [("rl (gymnasium)", "gymnasium"), ("rl (torch)", "torch"), ("ui (websockets)", "websockets")]:
