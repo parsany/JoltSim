@@ -241,7 +241,7 @@ def load_mjcf(
         j.attrib.get("type", "hinge").lower() == "free" for j in root_body_el.findall("joint")
     )
     if fixed_base is None:
-        inferred_fixed_base = (len(root_joints) > 0) and (not has_root_free)
+        inferred_fixed_base = not has_root_free
     else:
         inferred_fixed_base = fixed_base
 

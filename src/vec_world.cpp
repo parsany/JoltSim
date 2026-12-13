@@ -137,10 +137,12 @@ void VecWorld::set_body_poses(const uint32_t* env_ids,
                               const float* pos_2d,
                               const float* quat_2d) {
     for (uint32_t k = 0; k < count; ++k) {
-        const uint32_t env = env_ids[k];
-        if (env >= num_envs_) {
+        if (env_ids[k] >= num_envs_) {
             throw std::out_of_range("env_idx out of range in set_body_poses");
         }
+    }
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t env = env_ids[k];
         worlds_[env]->set_body_pose(body_idx, pos_2d + k * 3, quat_2d + k * 4);
         gather_world_state(env);
     }

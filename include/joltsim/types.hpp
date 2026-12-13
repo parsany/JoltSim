@@ -26,7 +26,7 @@ struct alignas(64) ContactEvent {
     uint32_t env_id = 0;
     uint32_t body1 = 0;
     uint32_t body2 = 0;
-    uint32_t flags = 0;       // bit 0: persisted, bit 1: sensor
+    uint32_t flags = 0;       // bit 0: persisted, bit 1: sensor, bit 2: soft body
     float px = 0.0f, py = 0.0f, pz = 0.0f;
     float nx = 0.0f, ny = 0.0f, nz = 0.0f;
     float impulse = 0.0f;

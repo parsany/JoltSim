@@ -434,19 +434,22 @@ class ViewerServer:
                 self._pick_timer = 0.0
 
     def _is_allowed_origin(self, origin: str) -> bool:
-        parsed = urlparse(origin)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = (parsed.hostname or "").lower()
-        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
-        if self.host and self.host not in ("0.0.0.0", "::"):
-            allowed_hosts.add(self.host.lower())
-        if host not in allowed_hosts:
-            return False
-        if self._actual_port > 0:
-            origin_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
-            if origin_port != self._actual_port:
+        try:
+            parsed = urlparse(origin)
+            if parsed.scheme not in ("http", "https"):
                 return False
+            host = (parsed.hostname or "").lower()
+            allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+            if self.host and self.host not in ("0.0.0.0", "::"):
+                allowed_hosts.add(self.host.lower())
+            if host not in allowed_hosts:
+                return False
+            if self._actual_port > 0:
+                origin_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+                if origin_port != self._actual_port:
+                    return False
+        except ValueError:
+            return False
         return True
 
     async def _process_request(self, connection: Any, request: Any):
@@ -542,7 +545,7 @@ class ViewerServer:
             dt_loop = time.perf_counter() - t0
             await asyncio.sleep(max(0.001, target_period - dt_loop))
 
-    async def _run_async(self) -> None:
+    async def _run_async(self, on_ready: Optional[Callable[["ViewerServer"], None]] = None) -> None:
         serve = _ensure_websockets()
         self._stop_event = asyncio.Event()
         async with serve(
@@ -554,13 +557,24 @@ class ViewerServer:
         ) as server:
             sock = server.sockets[0]
             self._actual_port = sock.getsockname()[1]
+            if on_ready is not None:
+                on_ready(self)
             await self._sim_and_broadcast_loop()
 
-    def start(self, block: bool = False, open_browser: bool = False) -> "ViewerServer":
+    def start(
+        self,
+        block: bool = False,
+        open_browser: bool = False,
+        _on_ready: Optional[Callable[["ViewerServer"], None]] = None,
+    ) -> "ViewerServer":
         if block:
-            if open_browser:
-                threading.Timer(0.4, lambda: webbrowser.open(self.url)).start()
-            asyncio.run(self._run_async())
+            def _ready_cb(srv: "ViewerServer") -> None:
+                if _on_ready is not None:
+                    _on_ready(srv)
+                if open_browser:
+                    webbrowser.open(srv.url)
+
+            asyncio.run(self._run_async(on_ready=_ready_cb))
             return self
 
         ready = threading.Event()
@@ -637,5 +651,8 @@ def launch(
         server.start(block=False, open_browser=open_browser)
         print(f"JoltSim Studio listening on {server.url}")
         return server
-    print(f"JoltSim Studio listening on {server.url}")
-    return server.start(block=True, open_browser=open_browser)
+    return server.start(
+        block=True,
+        open_browser=open_browser,
+        _on_ready=lambda s: print(f"JoltSim Studio listening on {s.url}"),
+    )

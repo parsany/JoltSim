@@ -52,7 +52,8 @@ void ArticulationRuntime::apply_controls(JPH::PhysicsSystem& sys, const float* c
         }
 
         if (j.motor.mode == MotorMode::Torque) {
-            const float effort = std::clamp(target, -j.motor.max_effort, j.motor.max_effort);
+            const float max_eff = std::max(0.0f, j.motor.max_effort);
+            const float effort = std::clamp(target, -max_eff, max_eff);
             const JPH::BodyID b1_id = link_body_ids[j.parent_link_idx];
             const JPH::BodyID b2_id = link_body_ids[j.child_link_idx];
             JPH::Vec3 axis_w = JPH::Vec3::sAxisZ();

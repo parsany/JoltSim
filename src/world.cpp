@@ -1064,29 +1064,6 @@ void World::set_articulation_motor_config(uint32_t art_idx, uint32_t joint_idx, 
     }
 }
 
-void World::set_articulation_state(uint32_t art_idx, const float* qpos_in, const float* qvel_in) {
-    if (art_idx >= articulations_.size()) {
-        throw std::out_of_range("art_idx out of range");
-    }
-    auto& art = articulations_[art_idx];
-    if (qpos_in != nullptr && !art.fixed_base && !art.link_body_ids.empty()) {
-        JPH::BodyInterface& bi = physics_system_->GetBodyInterfaceNoLock();
-        bi.SetPositionAndRotation(
-            art.link_body_ids[0],
-            JPH::RVec3(qpos_in[0], qpos_in[1], qpos_in[2]),
-            JPH::Quat(qpos_in[3], qpos_in[4], qpos_in[5], qpos_in[6]).Normalized(),
-            JPH::EActivation::Activate);
-    }
-    if (qvel_in != nullptr && !art.fixed_base && !art.link_body_ids.empty()) {
-        JPH::BodyInterface& bi = physics_system_->GetBodyInterfaceNoLock();
-        bi.SetLinearAndAngularVelocity(
-            art.link_body_ids[0],
-            JPH::Vec3(qvel_in[0], qvel_in[1], qvel_in[2]),
-            JPH::Vec3(qvel_in[3], qvel_in[4], qvel_in[5]));
-    }
-    sync_buffers(last_substep_dt_);
-}
-
 void World::set_body_pose(uint32_t body_idx, const float pos[3], const float quat[4]) {
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
@@ -2002,10 +1979,8 @@ void World::set_mocap_pose(uint32_t body_idx, const float pos[3], const float qu
     if (dt > 0.0f) {
         bi.MoveKinematic(bid, p, q, dt);
     } else {
-        bi.SetPositionAndRotation(bid, p, q, is_static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-        if (!is_static) {
-            bi.SetLinearAndAngularVelocity(bid, JPH::Vec3::sZero(), JPH::Vec3::sZero());
-        }
+        bi.SetPositionAndRotation(bid, p, q, JPH::EActivation::Activate);
+        bi.SetLinearAndAngularVelocity(bid, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     }
     sync_buffers(last_substep_dt_);
 }

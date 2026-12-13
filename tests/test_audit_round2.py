@@ -430,3 +430,41 @@ def test_r2_p2_7_vecworld_oob_and_atomic_load_state():
     with pytest.raises((ValueError, RuntimeError)):
         vw.load_state([snaps[0], b"bad_snapshot"])
     assert float(vw.body_pos[0, b0, 2]) == pytest.approx(2.5, abs=1e-4)
+
+    # Atomic failure: valid env 0 + invalid env 99 in set_body_poses -> env 0 must NOT mutate
+    with pytest.raises((IndexError, ValueError, RuntimeError)):
+        vw.set_body_poses(
+            np.array([0, 99], dtype=np.uint32),
+            b0,
+            np.array([[0.0, 0.0, 4.0], [0.0, 0.0, 4.0]], dtype=np.float32),
+            np.array([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]], dtype=np.float32),
+        )
+    assert float(vw.body_pos[0, b0, 2]) == pytest.approx(2.5, abs=1e-4)
+
+
+def test_r2_residual_mjcf_jointless_fixed_base_and_malformed_origin(tmp_path: Path):
+    pytest.importorskip("websockets")
+    from joltsim.viewer.server import ViewerServer
+
+    xml_fixed = tmp_path / "arm_welded.xml"
+    xml_fixed.write_text(
+        """<mujoco>
+  <worldbody>
+    <body name="base" pos="0 0 1">
+      <geom type="box" size="0.1 0.1 0.1"/>
+      <body name="arm" pos="0 0 0.3">
+        <joint name="j0" type="hinge" axis="0 1 0"/>
+        <geom type="box" size="0.05 0.05 0.15"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>"""
+    )
+    m = joltsim.load_mjcf(xml_fixed)
+    assert m.desc.fixed_base is True
+
+    w = joltsim.World()
+    w.add_articulation(m.desc)
+    srv = ViewerServer(w, host="127.0.0.1", port=8765)
+    assert not srv._is_allowed_origin("http://127.0.0.1:99999")
+    assert not srv._is_allowed_origin("http://[::1")

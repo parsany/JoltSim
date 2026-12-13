@@ -57,7 +57,6 @@ public:
     void sync_buffers(float substep_dt);
 
     void set_articulation_motor_config(uint32_t art_idx, uint32_t joint_idx, const MotorConfig& motor);
-    void set_articulation_state(uint32_t art_idx, const float* qpos_in, const float* qvel_in);
     void set_body_pose(uint32_t body_idx, const float pos[3], const float quat[4]);
 
     void set_env_id(uint32_t env_id);
