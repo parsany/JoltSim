@@ -110,6 +110,12 @@ export function parseBinaryFrame(buffer: ArrayBuffer): SimFrame | null {
   const numRays = view.getUint32(40, true);
   const numSoftVerts = view.getUint32(44, true);
 
+  const expectedFloats =
+    numEnvsStreamed * nb * 7 + nu * 3 + numContacts * 7 + numRays * 7 + numSoftVerts * 3;
+  if (!Number.isSafeInteger(expectedFloats) || 48 + expectedFloats * 4 > buffer.byteLength) {
+    return null;
+  }
+
   let offset = 48;
   const takeF32 = (count: number): Float32Array => {
     const byteLen = count * 4;

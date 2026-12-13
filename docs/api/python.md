@@ -16,7 +16,9 @@
 - `add_articulation(desc: ArticulationDesc) -> int` — Add articulated multibody; returns `art_idx`.
 - `add_soft_body(desc: SoftBodyDesc) -> int` — Add deformable soft body; returns `sb_idx`.
 - `add_site(desc: SiteDesc) -> int` — Attach a named frame (`SiteDesc`) to a body; returns `site_idx`.
+- `add_articulation_site(art_idx: int, desc: SiteDesc) -> int` — Attach a site whose `body_idx` is local (`link_idx`) to articulation `art_idx`; returns `site_idx`.
 - `body_id(name: str) -> int` / `joint_id(name: str) -> int` / `site_id(name: str) -> int` — Look up index by name (returns `-1` if not found).
+- `site_body_idx(site_idx: int) -> int` — Return the parent body index (`body_idx`) for `site_idx`. Raises `IndexError`/`out_of_range` if invalid.
 - `get_site_pose(site_idx: int) -> tuple[np.ndarray, np.ndarray]` — Return `(pos, quat_xyzw)` in world frame. Raises `IndexError`/`out_of_range` if invalid.
 - `get_scene_metadata() -> dict` — Return `{"bodies": [...], "joints": [...], "soft_bodies": [...], "sites": [...]}`.
 
@@ -27,7 +29,7 @@
 - `set_mocap_pose(body_idx: int, pos: Sequence[float], quat: Sequence[float], dt: float = 0.0) -> None` — Move a kinematic body (`BodyDesc.is_kinematic=True`) to target pose over `dt`.
 
 ### Properties & Zero-Copy Buffers
-- `nq: int`, `nv: int`, `nu: int`, `num_joints: int`, `num_bodies: int`, `num_articulations: int`, `num_soft_bodies: int`, `contact_count: int`
+- `nq: int`, `nv: int`, `nu: int`, `num_joints: int`, `num_bodies: int`, `num_articulations: int`, `num_soft_bodies: int`, `contact_count: int`, `articulation_nq(art_idx: int) -> int`, `articulation_nv(art_idx: int) -> int`
 - `qpos`, `qvel`, `ctrl`, `qfrc_motor`, `joint_error` (`float32` 1D views)
 - `body_pos` `(nb, 3)`, `body_quat` `(nb, 4)`, `body_linvel` `(nb, 3)`, `body_angvel` `(nb, 3)` (`float32` 2D views)
 - `contacts` (`CONTACT_DTYPE` structured view of active contacts)
@@ -59,9 +61,9 @@
 ## `joltsim.VecWorld`
 
 `VecWorld(num_envs: int, num_threads: int = 0, config: SolverConfig = SolverConfig())` mirrors `World` with batched `(N, ...)` arrays and `env_idx`-scoped methods:
-- **Counters:** `num_envs`, `num_threads`, `nq`, `nv`, `nu`, `num_joints`, `num_bodies`, `total_contact_count`, `contact_counts` (`(N,)` `uint32`).
+- **Counters:** `num_envs`, `num_threads`, `nq`, `nv`, `nu`, `num_joints`, `num_bodies`, `articulation_nq`, `articulation_nv`, `total_contact_count`, `contact_counts` (`(N,)` `uint32`).
 - **Stepping & Resets (GIL released):** `step(dt, substeps=1)`, `reset_all()`, `reset_envs(env_ids)`, `save_state(env_idx)`, `load_state(env_idx, data)`.
-- **Keyframes, Mocap & Scene:** `save_keyframe(name)`, `load_keyframe(name)`, `list_keyframes()`, `set_mocap_pose(env_idx, body_idx, pos, quat, dt=0.0)`, `set_body_poses(env_ids, body_idx, pos, quat)`, `get_site_pose(env_idx, site_idx)`, `get_aabb(env_idx, body_idx)`, `get_scene_metadata()`.
+- **Keyframes, Mocap & Scene:** `save_keyframe(name)`, `load_keyframe(name)`, `list_keyframes()`, `set_mocap_pose(env_idx, body_idx, pos, quat, dt=0.0)`, `set_body_poses(env_ids, body_idx, pos, quat)`, `add_articulation_site(art_idx, desc)`, `site_body_idx(site_idx)`, `get_site_pose(env_idx, site_idx)`, `get_aabb(env_idx, body_idx)`, `get_scene_metadata()`.
 - **Config, Materials & Filters:** `set_gravity`, `set_solver_config`, `optimize_broadphase`, `set_articulation_motor_config`, `change_dynamics(env_idx, body_idx, ...)`, `set_contact_pair_properties`, `clear_contact_pair_properties`, `set_collision_filter_pair`, `set_collision_filter_group_mask`, `apply_external_force(env_ids, body_idx, forces)`, `apply_external_torque(env_ids, body_idx, torques)`.
 - **Queries:** `calculate_ik(env_idx, art_idx, link_idx, ...)`, `raycast_batch(starts, directions, max_dist=10.0)` (`(M, 3)` or `(N, M, 3)` -> `(N, M)`).
 

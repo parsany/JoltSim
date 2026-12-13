@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
@@ -106,17 +106,37 @@ export const SceneMeshes: React.FC<SceneMeshesProps> = ({
     });
   }, [metadata]);
 
+  useEffect(() => {
+    return () => {
+      for (const shapes of bodyGeometries) {
+        for (const sg of shapes) {
+          sg.geometry.dispose();
+        }
+      }
+    };
+  }, [bodyGeometries]);
+
+  useEffect(() => {
+    return () => {
+      for (const g of softGeometries) {
+        g.dispose();
+      }
+    };
+  }, [softGeometries]);
+
   useFrame(() => {
     const frame = latestFrameRef.current;
     if (!frame) return;
 
     const nb = frame.nb;
     const nEnvs = frame.viewMode === "grid" ? frame.numEnvsStreamed : 1;
+    const maxEnvs = metadata.is_vec ? Math.min(metadata.num_envs, 16) : 1;
     const cols = Math.ceil(Math.sqrt(nEnvs));
     const spacing = 2.4;
 
     // Update rigid bodies (env 0 in single mode, or tiled grid)
-    for (let e = 0; e < nEnvs; e++) {
+    for (let e = 0; e < maxEnvs; e++) {
+      const visible = e < nEnvs;
       const ox = nEnvs > 1 ? ((e % cols) - (cols - 1) / 2) * spacing : 0;
       const oy = nEnvs > 1 ? (Math.floor(e / cols) - (Math.ceil(nEnvs / cols) - 1) / 2) * spacing : 0;
 
@@ -124,6 +144,8 @@ export const SceneMeshes: React.FC<SceneMeshesProps> = ({
         const refIdx = e * nb + b;
         const grp = groupRefs.current[refIdx];
         if (!grp) continue;
+        grp.visible = visible;
+        if (!visible) continue;
         const pOff = (e * nb + b) * 3;
         const qOff = (e * nb + b) * 4;
         const isGround = metadata.bodies[b]?.name === "ground";

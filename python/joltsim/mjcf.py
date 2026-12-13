@@ -4,7 +4,7 @@ import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -161,6 +161,10 @@ class MjcfModel:
     ground_z: float
     sites: List[SiteDesc] = field(default_factory=list)
 
+    def attach_sites(self, world: Any, art_idx: int) -> List[int]:
+        """Attach all parsed `<site>` frames to `art_idx` on a `World` or `VecWorld`."""
+        return [world.add_articulation_site(art_idx, sd) for sd in self.sites]
+
 
 def load_mjcf(
     mjcf_path: str | Path,
@@ -233,8 +237,11 @@ def load_mjcf(
 
     # Determine if root has non-free joints (planar/fixed-to-world like hopper/cheetah/walker2d)
     root_joints = [j for j in root_body_el.findall("joint") if j.attrib.get("type", "hinge").lower() != "free"]
+    has_root_free = (root_body_el.find("freejoint") is not None) or any(
+        j.attrib.get("type", "hinge").lower() == "free" for j in root_body_el.findall("joint")
+    )
     if fixed_base is None:
-        inferred_fixed_base = len(root_joints) > 0
+        inferred_fixed_base = (len(root_joints) > 0) and (not has_root_free)
     else:
         inferred_fixed_base = fixed_base
 
@@ -358,13 +365,38 @@ def load_mjcf(
             )
 
         in_el = b_el.find("inertial")
-        if in_el is not None and "mass" in in_el.attrib:
-            override_m = float(in_el.attrib["mass"])
-            if tot_m > 1e-12:
-                tot_i *= (override_m / tot_m)
-            else:
-                tot_i = 0.01 * override_m * np.eye(3, dtype=np.float64)
-            tot_m = override_m
+        if in_el is not None:
+            if "pos" in in_el.attrib:
+                in_pos = np.array(_floats(in_el.attrib["pos"], (0.0, 0.0, 0.0)), dtype=np.float64)
+                if coord_mode == "global":
+                    in_pos = _quat_rotate(w_quat_inv, in_pos - w_pos)
+                tot_com = in_pos
+            in_quat = _parse_mjcf_quat(in_el, angle_scale)
+            r_in = _quat_to_mat3(in_quat)
+            override_m = float(in_el.attrib["mass"]) if "mass" in in_el.attrib else tot_m
+            if "diaginertia" in in_el.attrib:
+                d = _floats(in_el.attrib["diaginertia"], (0.01, 0.01, 0.01))
+                i_in = np.diag([float(d[0]), float(d[1]), float(d[2])])
+                tot_i = r_in @ i_in @ r_in.T
+                tot_m = override_m
+            elif "fullinertia" in in_el.attrib:
+                fi = _floats(in_el.attrib["fullinertia"], (0.01, 0.01, 0.01, 0.0, 0.0, 0.0))
+                i_in = np.array(
+                    [
+                        [fi[0], fi[3], fi[4]],
+                        [fi[3], fi[1], fi[5]],
+                        [fi[4], fi[5], fi[2]],
+                    ],
+                    dtype=np.float64,
+                )
+                tot_i = r_in @ i_in @ r_in.T
+                tot_m = override_m
+            elif "mass" in in_el.attrib:
+                if tot_m > 1e-12:
+                    tot_i *= (override_m / tot_m)
+                else:
+                    tot_i = 0.01 * override_m * np.eye(3, dtype=np.float64)
+                tot_m = override_m
 
         bd = BodyDesc()
         bd.name = bname

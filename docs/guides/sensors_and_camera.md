@@ -22,20 +22,23 @@
 `joltsim.camera.get_camera_image(...)` renders RGB (`uint8`), planar Z-depth (`float32`), per-body segmentation (`int32`), and optional 2D optical flow (`float32`, `(du/dt, dv/dt)` in pixels/sec) using `raycast_batch`:
 
 ```python
+import joltsim
 from joltsim import camera
+
+w = joltsim.World()
+w.add_ground_plane(z=0.0)
 
 view = camera.compute_view_matrix((1.5, -1.5, 1.2), (0.0, 0.0, 0.4))
 proj = camera.compute_projection_matrix(fov_deg=60.0, aspect=1.0, near=0.05, far=50.0)
 
 rgb, depth, seg, flow = camera.get_camera_image(
-    world_or_vec,
+    w,                    # World or VecWorld
     width=64,
     height=64,
     view_matrix=view,     # or omit and mount via body_idx=... / site_idx=...
     projection_matrix=proj,
     return_flow=True,
-    as_torch=True,
-    device="cuda",
+    as_torch=False,       # set True (with device="cuda") for PyTorch CUDA tensors
 )
 ```
 

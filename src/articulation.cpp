@@ -47,6 +47,9 @@ void ArticulationRuntime::apply_controls(JPH::PhysicsSystem& sys, const float* c
         const float target = (j.mimic_joint_idx >= 0)
             ? (j.mimic_multiplier * ctrl_ptr[j.mimic_ctrl_offset] + j.mimic_offset)
             : ctrl_ptr[j.ctrl_offset];
+        if (!std::isfinite(target)) {
+            continue;
+        }
 
         if (j.motor.mode == MotorMode::Torque) {
             const float effort = std::clamp(target, -j.motor.max_effort, j.motor.max_effort);

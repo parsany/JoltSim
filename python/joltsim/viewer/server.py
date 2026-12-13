@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import mimetypes
 import struct
 import threading
@@ -10,12 +11,14 @@ import webbrowser
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Optional, Set
+from urllib.parse import urlparse
 
 import numpy as np
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _HEADER_FMT = "<4sIfffBB2xIIIIII"
 _HEADER_MAGIC = b"JSV1"
+_LOGGER = logging.getLogger(__name__)
 
 
 def _ensure_websockets():
@@ -86,6 +89,21 @@ class ViewerServer:
         self._pick_quat = np.array([0.9239, -0.3827, 0.0, 0.0], dtype=np.float32)
         self._debug_lines: dict[int, tuple[float, float, float, float, float, float, float, Optional[float]]] = {}
         self._next_debug_line_id = 0
+        self._cached_qpos_sig: Optional[tuple[int, int]] = None
+        self._cached_act_qpos_idx: Optional[np.ndarray] = None
+        self._pick_cache: Optional[tuple[int, int, int, int, Optional[int]]] = None
+
+    def _get_actuated_qpos_indices(self, nu: int, nq: int) -> np.ndarray:
+        sig = (nq, nu)
+        if self._cached_qpos_sig != sig or self._cached_act_qpos_idx is None:
+            meta = self.world.get_scene_metadata()
+            idx = [int(j["qpos_offset"]) for j in meta.get("joints", []) if j.get("is_actuated")]
+            if len(idx) == nu:
+                self._cached_act_qpos_idx = np.asarray(idx, dtype=np.intp)
+            else:
+                self._cached_act_qpos_idx = np.arange(min(nu, nq), dtype=np.intp)
+            self._cached_qpos_sig = sig
+        return self._cached_act_qpos_idx
 
     def add_debug_line(
         self,
@@ -132,23 +150,30 @@ class ViewerServer:
         self._pick_timer += self.dt
         self._pick_step_count += 1
 
-        meta = self.world.get_scene_metadata()
-        art0_links = [b for b in meta["bodies"] if b["art_idx"] == 0]
-        if len(art0_links) < 3:
-            self._pick_phase = 0
-            return
+        if self._pick_cache is None:
+            meta = self.world.get_scene_metadata()
+            art0_links = [b for b in meta["bodies"] if b["art_idx"] == 0]
+            if len(art0_links) < 3:
+                self._pick_phase = 0
+                return
+            target_body = next(
+                (int(b["body_idx"]) for b in meta["bodies"] if b["art_idx"] < 0 and not b["is_static"]),
+                None,
+            )
+            self._pick_cache = (
+                int(art0_links[-3]["link_idx"]),
+                int(art0_links[-3]["body_idx"]),
+                int(art0_links[-2]["body_idx"]),
+                int(art0_links[-1]["body_idx"]),
+                target_body,
+            )
 
-        ee_link = art0_links[-3]["link_idx"]
-        ee_body = art0_links[-3]["body_idx"]
-        lf_body = art0_links[-2]["body_idx"]
-        rf_body = art0_links[-1]["body_idx"]
+        ee_link, ee_body, lf_body, rf_body, target_body = self._pick_cache
 
         if self._pick_phase_applied != self._pick_phase:
             if self._pick_phase == 1:
-                for b in meta["bodies"]:
-                    if b["art_idx"] < 0 and not b["is_static"]:
-                        self._pick_target = np.array(self.world.body_pos[b["body_idx"]], dtype=np.float32)
-                        break
+                if target_body is not None:
+                    self._pick_target = np.array(self.world.body_pos[target_body], dtype=np.float32)
                 self._pick_quat = np.array(self.world.body_quat[ee_body], dtype=np.float32)
             self._pick_step_count = 0
             self._pick_phase_applied = self._pick_phase
@@ -207,8 +232,10 @@ class ViewerServer:
     def _pack_frame(self) -> bytes:
         with self._lock:
             nb = int(self.world.num_bodies)
+            nq = int(self.world.nq)
             nu = int(self.world.nu)
             env_idx = min(max(0, self.selected_env), self.num_envs - 1)
+            q_act_idx = self._get_actuated_qpos_indices(nu, nq) if nu > 0 else np.empty(0, np.intp)
 
             if self.is_vec:
                 stream_envs = min(self.num_envs, self.max_grid_envs) if self.view_mode == "grid" else 1
@@ -218,7 +245,7 @@ class ViewerServer:
                 else:
                     bpos = np.ascontiguousarray(self.world.body_pos[env_idx : env_idx + 1], dtype=np.float32)
                     bquat = np.ascontiguousarray(self.world.body_quat[env_idx : env_idx + 1], dtype=np.float32)
-                qpos = np.ascontiguousarray(self.world.qpos[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
+                qpos = np.ascontiguousarray(self.world.qpos[env_idx, q_act_idx], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 qfrc = np.ascontiguousarray(self.world.qfrc_motor[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 ctrl = np.ascontiguousarray(self.world.ctrl[env_idx, :nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 jerr = self.world.joint_error[env_idx]
@@ -226,7 +253,7 @@ class ViewerServer:
                 stream_envs = 1
                 bpos = np.ascontiguousarray(self.world.body_pos, dtype=np.float32)
                 bquat = np.ascontiguousarray(self.world.body_quat, dtype=np.float32)
-                qpos = np.ascontiguousarray(self.world.qpos[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
+                qpos = np.ascontiguousarray(self.world.qpos[q_act_idx], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 qfrc = np.ascontiguousarray(self.world.qfrc_motor[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 ctrl = np.ascontiguousarray(self.world.ctrl[:nu], dtype=np.float32) if nu > 0 else np.empty(0, np.float32)
                 jerr = self.world.joint_error
@@ -354,15 +381,32 @@ class ViewerServer:
                         self.world.calculate_ik(self.selected_env, art_idx, link_idx, pos, q_arr),
                         dtype=np.float32,
                     )
-                    n_u = min(q_sol.shape[0], int(self.world.nu))
-                    self.world.ctrl[self.selected_env, :n_u] = q_sol[:n_u]
                 else:
                     q_sol = np.asarray(
                         self.world.calculate_ik(art_idx, link_idx, pos, q_arr),
                         dtype=np.float32,
                     )
+                meta = self.world.get_scene_metadata()
+                art_qpos_base = sum(int(self.world.articulation_nq(a)) for a in range(art_idx))
+                act_joints = [
+                    j for j in meta.get("joints", [])
+                    if int(j["art_idx"]) == art_idx and j.get("is_actuated")
+                ]
+                if act_joints:
+                    for j in act_joints:
+                        lq = int(j["qpos_offset"]) - art_qpos_base
+                        cu = int(j["ctrl_offset"])
+                        if 0 <= lq < q_sol.shape[0] and 0 <= cu < int(self.world.nu):
+                            if self.is_vec:
+                                self.world.ctrl[self.selected_env, cu] = q_sol[lq]
+                            else:
+                                self.world.ctrl[cu] = q_sol[lq]
+                else:
                     n_u = min(q_sol.shape[0], int(self.world.nu))
-                    self.world.ctrl[:n_u] = q_sol[:n_u]
+                    if self.is_vec:
+                        self.world.ctrl[self.selected_env, :n_u] = q_sol[:n_u]
+                    else:
+                        self.world.ctrl[:n_u] = q_sol[:n_u]
             elif cmd == "set_overlays":
                 if "contacts" in data:
                     self.show_contacts = bool(data["contacts"])
@@ -371,9 +415,10 @@ class ViewerServer:
                 if "soft_bodies" in data:
                     self.show_soft_bodies = bool(data["soft_bodies"])
             elif cmd == "set_view_mode":
-                self.view_mode = str(data.get("mode", "single"))
+                mode = str(data.get("mode", "single"))
+                self.view_mode = mode if mode in ("single", "grid") else "single"
                 if "env_idx" in data:
-                    self.selected_env = int(data["env_idx"])
+                    self.selected_env = max(0, min(int(data["env_idx"]), max(0, self.num_envs - 1)))
             elif cmd == "apply_force":
                 b_idx = int(data["body_idx"])
                 force = [float(x) for x in data["force"][:3]]
@@ -388,9 +433,28 @@ class ViewerServer:
                 self._pick_phase_applied = 0
                 self._pick_timer = 0.0
 
+    def _is_allowed_origin(self, origin: str) -> bool:
+        parsed = urlparse(origin)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").lower()
+        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+        if self.host and self.host not in ("0.0.0.0", "::"):
+            allowed_hosts.add(self.host.lower())
+        if host not in allowed_hosts:
+            return False
+        if self._actual_port > 0:
+            origin_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+            if origin_port != self._actual_port:
+                return False
+        return True
+
     async def _process_request(self, connection: Any, request: Any):
         upgrade = request.headers.get("Upgrade", "")
         if upgrade.lower() == "websocket":
+            origin = request.headers.get("Origin")
+            if origin is not None and not self._is_allowed_origin(origin):
+                return connection.respond(HTTPStatus.FORBIDDEN, "Forbidden WebSocket Origin\n")
             return None
 
         req_path = request.path.split("?", 1)[0]
@@ -398,7 +462,7 @@ class ViewerServer:
             req_path = "/index.html"
         rel = req_path.lstrip("/")
         file_path = (_STATIC_DIR / rel).resolve()
-        if not str(file_path).startswith(str(_STATIC_DIR.resolve())) or not file_path.is_file():
+        if not file_path.is_relative_to(_STATIC_DIR.resolve()) or not file_path.is_file():
             return connection.respond(HTTPStatus.NOT_FOUND, "Not Found\n")
 
         from websockets.datastructures import Headers
@@ -414,9 +478,12 @@ class ViewerServer:
             await websocket.send(self._get_metadata_json())
             async for message in websocket:
                 if isinstance(message, str):
-                    self._handle_command(message)
-        except Exception:
-            pass
+                    try:
+                        self._handle_command(message)
+                    except (json.JSONDecodeError, KeyError, ValueError, TypeError, IndexError) as exc:
+                        _LOGGER.warning("Ignoring invalid WebSocket command: %s", exc)
+        except Exception as exc:
+            _LOGGER.debug("WebSocket client disconnected: %s", exc)
         finally:
             self._clients.discard(websocket)
 
@@ -454,14 +521,23 @@ class ViewerServer:
             if self._clients:
                 self.frame_id += 1
                 frame = self._pack_frame()
-                dead = []
-                for ws in list(self._clients):
+                clients = list(self._clients)
+
+                async def _send_one(ws: Any) -> Any:
                     try:
-                        await ws.send(frame)
+                        await asyncio.wait_for(ws.send(frame), timeout=0.25)
+                        return None
                     except Exception:
-                        dead.append(ws)
-                for ws in dead:
-                    self._clients.discard(ws)
+                        return ws
+
+                results = await asyncio.gather(*(_send_one(ws) for ws in clients))
+                for ws in results:
+                    if ws is not None:
+                        self._clients.discard(ws)
+                        try:
+                            await asyncio.wait_for(ws.close(), timeout=0.05)
+                        except Exception:
+                            pass
 
             dt_loop = time.perf_counter() - t0
             await asyncio.sleep(max(0.001, target_period - dt_loop))
@@ -474,6 +550,7 @@ class ViewerServer:
             self.host,
             self.port,
             process_request=self._process_request,
+            max_size=1_048_576,
         ) as server:
             sock = server.sockets[0]
             self._actual_port = sock.getsockname()[1]
@@ -487,6 +564,7 @@ class ViewerServer:
             return self
 
         ready = threading.Event()
+        start_error: list[BaseException] = []
 
         def _runner():
             self._loop = asyncio.new_event_loop()
@@ -500,6 +578,7 @@ class ViewerServer:
                     self.host,
                     self.port,
                     process_request=self._process_request,
+                    max_size=1_048_576,
                 ) as server:
                     self._actual_port = server.sockets[0].getsockname()[1]
                     ready.set()
@@ -507,12 +586,21 @@ class ViewerServer:
 
             try:
                 self._loop.run_until_complete(_main())
+            except BaseException as exc:
+                if not ready.is_set():
+                    start_error.append(exc)
+                    ready.set()
+                else:
+                    _LOGGER.exception("ViewerServer background loop failed")
             finally:
                 self._loop.close()
 
         self._thread = threading.Thread(target=_runner, daemon=True)
         self._thread.start()
-        ready.wait(timeout=5.0)
+        if not ready.wait(timeout=5.0):
+            raise TimeoutError(f"ViewerServer failed to start within 5.0s on {self.host}:{self.port}")
+        if start_error:
+            raise start_error[0]
         if open_browser:
             webbrowser.open(self.url)
         return self
@@ -545,5 +633,9 @@ def launch(
         title=title,
         ray_provider=ray_provider,
     )
-    print(f"JoltSim Studio listening on http://{host}:{port}")
-    return server.start(block=block, open_browser=open_browser)
+    if not block:
+        server.start(block=False, open_browser=open_browser)
+        print(f"JoltSim Studio listening on {server.url}")
+        return server
+    print(f"JoltSim Studio listening on {server.url}")
+    return server.start(block=True, open_browser=open_browser)

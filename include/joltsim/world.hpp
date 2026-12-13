@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace joltsim {
@@ -35,7 +36,7 @@ public:
     World(const World&) = delete;
     World& operator=(const World&) = delete;
 
-    uint32_t add_ground_plane(float y = 0.0f, float friction = 0.8f, float restitution = 0.0f);
+    uint32_t add_ground_plane(float z = 0.0f, float friction = 0.8f, float restitution = 0.0f);
     uint32_t add_body(const BodyDesc& desc);
     uint32_t add_articulation(const ArticulationDesc& desc);
     uint32_t add_soft_body(const SoftBodyDesc& desc);
@@ -83,6 +84,7 @@ public:
                                     float damping = 0.05f) const;
 
     std::string save_state() const;
+    void validate_state(const std::string& data) const;
     void load_state(const std::string& data);
 
     // Phase 5: PyBullet-parity dynamics, domain randomization, constraints & proximity
@@ -125,6 +127,8 @@ public:
     int32_t joint_id(const std::string& name) const;
     int32_t site_id(const std::string& name) const;
     uint32_t add_site(const SiteDesc& desc);
+    uint32_t add_articulation_site(uint32_t art_idx, SiteDesc desc);
+    uint32_t site_body_idx(uint32_t site_idx) const;
     std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t site_idx) const;
     const std::vector<SiteDesc>& sites() const { return sites_; }
 
@@ -139,6 +143,8 @@ public:
     uint32_t num_bodies() const { return static_cast<uint32_t>(body_ids_.size()); }
     uint32_t num_soft_bodies() const { return static_cast<uint32_t>(soft_bodies_.size()); }
     uint32_t num_articulations() const { return static_cast<uint32_t>(articulations_.size()); }
+    uint32_t articulation_nq(uint32_t art_idx) const;
+    uint32_t articulation_nv(uint32_t art_idx) const;
 
     const std::vector<SceneBodyMeta>& scene_bodies() const { return scene_bodies_; }
     const std::vector<SceneJointMeta>& scene_joints() const { return scene_joints_; }
@@ -177,9 +183,23 @@ public:
     const float* body_linvel_data() const { return body_linvel_.data(); }
     const float* body_angvel_data() const { return body_angvel_.data(); }
 
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qpos_shared() const { return qpos_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qvel_shared() const { return qvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& ctrl_shared() const { return ctrl_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qfrc_shared() const { return qfrc_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& joint_error_shared() const { return joint_error_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_pos_shared() const { return body_pos_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_quat_shared() const { return body_quat_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_linvel_shared() const { return body_linvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_angvel_shared() const { return body_angvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<ContactEvent, 64>>& contacts_shared() const { return contacts_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& soft_body_vertices_shared(uint32_t sb_idx) const;
+    const std::shared_ptr<AlignedBuffer<uint32_t, 64>>& soft_body_faces_shared(uint32_t sb_idx) const;
+
 private:
     void reallocate_buffers();
     void apply_solver_settings();
+    void apply_collision_filters_for_new_body(uint32_t body_idx);
 
     SolverConfig config_;
     BPLayerInterfaceImpl bp_layer_interface_;
@@ -209,19 +229,19 @@ private:
     std::unique_ptr<JPH::StateRecorderImpl> initial_snapshot_;
     float last_substep_dt_ = 1.0f / 240.0f;
 
-    AlignedBuffer<float, 64> qpos_;
-    AlignedBuffer<float, 64> qvel_;
-    AlignedBuffer<float, 64> ctrl_;
-    AlignedBuffer<float, 64> qfrc_;
-    AlignedBuffer<float, 64> joint_error_;
-    AlignedBuffer<float, 64> body_pos_;
-    AlignedBuffer<float, 64> body_quat_;
-    AlignedBuffer<float, 64> body_linvel_;
-    AlignedBuffer<float, 64> body_angvel_;
-    AlignedBuffer<float, 64> prev_body_linvel_;
-    AlignedBuffer<float, 64> body_linacc_;
+    SharedBuffer<float, 64> qpos_;
+    SharedBuffer<float, 64> qvel_;
+    SharedBuffer<float, 64> ctrl_;
+    SharedBuffer<float, 64> qfrc_;
+    SharedBuffer<float, 64> joint_error_;
+    SharedBuffer<float, 64> body_pos_;
+    SharedBuffer<float, 64> body_quat_;
+    SharedBuffer<float, 64> body_linvel_;
+    SharedBuffer<float, 64> body_angvel_;
+    SharedBuffer<float, 64> prev_body_linvel_;
+    SharedBuffer<float, 64> body_linacc_;
 
-    AlignedBuffer<ContactEvent, 64> contacts_;
+    SharedBuffer<ContactEvent, 64> contacts_;
     std::atomic<uint32_t> contact_count_{0};
     std::unique_ptr<WorldStepListener> step_listener_;
     std::unique_ptr<WorldContactListener> contact_listener_;
@@ -230,8 +250,8 @@ private:
         JPH::BodyID id;
         uint32_t num_vertices = 0;
         uint32_t num_faces = 0;
-        AlignedBuffer<float, 64> vertices_world;
-        AlignedBuffer<uint32_t, 64> faces;
+        SharedBuffer<float, 64> vertices_world;
+        SharedBuffer<uint32_t, 64> faces;
     };
     std::vector<SoftBodyRuntime> soft_bodies_;
 
@@ -243,12 +263,16 @@ private:
     std::vector<SceneSoftBodyMeta> scene_soft_bodies_;
     std::vector<SiteDesc> sites_;
     std::unordered_map<std::string, std::string> keyframes_;
-    std::vector<JPH::Ref<JPH::Constraint>> runtime_constraints_;
+    struct RuntimeConstraintEntry {
+        JPH::Ref<JPH::Constraint> constraint;
+        float max_force = 0.0f;
+    };
+    std::vector<RuntimeConstraintEntry> runtime_constraints_;
 
     JPH::Ref<JPH::GroupFilterTable> world_group_filter_;
     std::vector<uint32_t> body_filter_groups_;
     std::vector<uint32_t> body_filter_masks_;
-    std::vector<std::pair<uint32_t, uint32_t>> explicit_disabled_pairs_;
+    std::unordered_set<uint64_t> explicit_disabled_pairs_;
 };
 
 } // namespace joltsim

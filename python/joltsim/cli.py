@@ -48,10 +48,8 @@ def _cmd_studio(args: argparse.Namespace) -> int:
         world.add_articulation(model.desc)
     elif args.mjcf:
         model = joltsim.load_mjcf(args.mjcf)
-        for art in model.articulations:
-            world.add_articulation(art)
-        for body in model.bodies:
-            world.add_body(body)
+        art_idx = world.add_articulation(model.desc)
+        model.attach_sites(world, art_idx)
     elif args.sdf:
         model = joltsim.load_sdf(args.sdf)
         for art in model.articulations:

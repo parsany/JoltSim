@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { SceneMetadata, SimFrame } from "../types/protocol";
@@ -92,6 +92,19 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
     return g;
   }, []);
 
+  useEffect(() => {
+    return () => {
+      contactGeo.dispose();
+      rayGeo.dispose();
+      frameXGeo.dispose();
+      frameYGeo.dispose();
+      frameZGeo.dispose();
+      jointGeo.dispose();
+      siteGeo.dispose();
+      perturbGeo.dispose();
+    };
+  }, [contactGeo, rayGeo, frameXGeo, frameYGeo, frameZGeo, jointGeo, siteGeo, perturbGeo]);
+
   const tmpPos = useMemo(() => new THREE.Vector3(), []);
   const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
   const tmpVec = useMemo(() => new THREE.Vector3(), []);
@@ -147,7 +160,7 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
 
     // Body local XYZ frames
     if (frame && metadata && showFrames) {
-      const nb = Math.min(metadata.bodies.length, MAX_FRAMES);
+      const nb = Math.min(metadata.bodies.length, frame.nb, MAX_FRAMES);
       const ax = frameXGeo.getAttribute("position") as THREE.BufferAttribute;
       const ay = frameYGeo.getAttribute("position") as THREE.BufferAttribute;
       const az = frameZGeo.getAttribute("position") as THREE.BufferAttribute;
@@ -158,6 +171,7 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
       const axisLen = 0.12;
       for (let i = 0; i < nb; i++) {
         if (metadata.bodies[i].name === "ground") continue;
+        if (i * 3 + 2 >= frame.bodyPos.length || i * 4 + 3 >= frame.bodyQuat.length) break;
         tmpPos.set(frame.bodyPos[i * 3], frame.bodyPos[i * 3 + 1], frame.bodyPos[i * 3 + 2]);
         tmpQuat.set(
           frame.bodyQuat[i * 4],
@@ -196,8 +210,12 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
       const nj = Math.min(metadata.joints.length, MAX_FRAMES);
       const attr = jointGeo.getAttribute("position") as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
+      let count = 0;
       for (let i = 0; i < nj; i++) {
         const b = metadata.joints[i].child_body_idx;
+        if (b < 0 || b >= frame.nb || b * 3 + 2 >= frame.bodyPos.length || b * 4 + 3 >= frame.bodyQuat.length) {
+          continue;
+        }
         tmpPos.set(frame.bodyPos[b * 3], frame.bodyPos[b * 3 + 1], frame.bodyPos[b * 3 + 2]);
         tmpQuat.set(
           frame.bodyQuat[b * 4],
@@ -206,15 +224,16 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
           frame.bodyQuat[b * 4 + 3]
         );
         tmpVec.set(0, 0, 0.16).applyQuaternion(tmpQuat).add(tmpPos);
-        arr[i * 6 + 0] = tmpPos.x;
-        arr[i * 6 + 1] = tmpPos.y;
-        arr[i * 6 + 2] = tmpPos.z;
-        arr[i * 6 + 3] = tmpVec.x;
-        arr[i * 6 + 4] = tmpVec.y;
-        arr[i * 6 + 5] = tmpVec.z;
+        arr[count * 6 + 0] = tmpPos.x;
+        arr[count * 6 + 1] = tmpPos.y;
+        arr[count * 6 + 2] = tmpPos.z;
+        arr[count * 6 + 3] = tmpVec.x;
+        arr[count * 6 + 4] = tmpVec.y;
+        arr[count * 6 + 5] = tmpVec.z;
+        count++;
       }
       attr.needsUpdate = true;
-      jointGeo.setDrawRange(0, nj * 2);
+      jointGeo.setDrawRange(0, count * 2);
     } else {
       jointGeo.setDrawRange(0, 0);
     }
@@ -226,9 +245,13 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
       const attr = siteGeo.getAttribute("position") as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
       const r = 0.05;
+      let count = 0;
       for (let i = 0; i < ns; i++) {
         const s = sites[i];
         const b = s.body_idx;
+        if (b < 0 || b >= frame.nb || b * 3 + 2 >= frame.bodyPos.length || b * 4 + 3 >= frame.bodyQuat.length) {
+          continue;
+        }
         tmpPos.set(frame.bodyPos[b * 3], frame.bodyPos[b * 3 + 1], frame.bodyPos[b * 3 + 2]);
         tmpQuat.set(
           frame.bodyQuat[b * 4],
@@ -237,16 +260,17 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
           frame.bodyQuat[b * 4 + 3]
         );
         tmpSitePos.set(s.local_pos[0], s.local_pos[1], s.local_pos[2]).applyQuaternion(tmpQuat).add(tmpPos);
-        const o = i * 18;
+        const o = count * 18;
         arr[o + 0] = tmpSitePos.x - r; arr[o + 1] = tmpSitePos.y; arr[o + 2] = tmpSitePos.z;
         arr[o + 3] = tmpSitePos.x + r; arr[o + 4] = tmpSitePos.y; arr[o + 5] = tmpSitePos.z;
         arr[o + 6] = tmpSitePos.x; arr[o + 7] = tmpSitePos.y - r; arr[o + 8] = tmpSitePos.z;
         arr[o + 9] = tmpSitePos.x; arr[o + 10] = tmpSitePos.y + r; arr[o + 11] = tmpSitePos.z;
         arr[o + 12] = tmpSitePos.x; arr[o + 13] = tmpSitePos.y; arr[o + 14] = tmpSitePos.z - r;
         arr[o + 15] = tmpSitePos.x; arr[o + 16] = tmpSitePos.y; arr[o + 17] = tmpSitePos.z + r;
+        count++;
       }
       attr.needsUpdate = true;
-      siteGeo.setDrawRange(0, ns * 6);
+      siteGeo.setDrawRange(0, count * 6);
     } else {
       siteGeo.setDrawRange(0, 0);
     }
@@ -256,6 +280,11 @@ export const Overlays3D: React.FC<Overlays3DProps> = ({
       const children = inertiaGroupRef.current.children;
       for (let i = 0; i < children.length; i++) {
         const bIdx = Number(children[i].userData.bodyIdx);
+        if (bIdx < 0 || bIdx >= frame.nb || bIdx * 3 + 2 >= frame.bodyPos.length || bIdx * 4 + 3 >= frame.bodyQuat.length) {
+          children[i].visible = false;
+          continue;
+        }
+        children[i].visible = true;
         children[i].position.set(frame.bodyPos[bIdx * 3], frame.bodyPos[bIdx * 3 + 1], frame.bodyPos[bIdx * 3 + 2]);
         children[i].quaternion.set(
           frame.bodyQuat[bIdx * 4],

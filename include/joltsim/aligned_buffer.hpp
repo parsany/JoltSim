@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 namespace joltsim {
@@ -10,6 +12,7 @@ namespace joltsim {
 /// 64-byte aligned contiguous buffer (non-throwing allocation, ready for CUDA pinned host memory).
 template <typename T, std::size_t Alignment = 64>
 class AlignedBuffer {
+    static_assert(std::is_trivially_copyable_v<T>, "AlignedBuffer<T> requires a trivially copyable element type");
 public:
     static constexpr std::size_t kAlignment =
         Alignment > alignof(T) ? Alignment : alignof(T);
@@ -55,13 +58,13 @@ public:
         }
         data_ = static_cast<T*>(raw);
         size_ = count;
-        std::memset(data_, 0, count * sizeof(T));
+        std::memset(static_cast<void*>(data_), 0, count * sizeof(T));
         return true;
     }
 
     void zero() noexcept {
         if (data_ != nullptr && size_ > 0) {
-            std::memset(data_, 0, size_ * sizeof(T));
+            std::memset(static_cast<void*>(data_), 0, size_ * sizeof(T));
         }
     }
 
@@ -76,6 +79,43 @@ public:
 private:
     T* data_ = nullptr;
     std::size_t size_ = 0;
+};
+
+/// Shared-ownership handle over AlignedBuffer so reallocations never invalidate retained NumPy views.
+template <typename T, std::size_t Alignment = 64>
+class SharedBuffer {
+public:
+    using Inner = AlignedBuffer<T, Alignment>;
+
+    SharedBuffer() : ptr_(std::make_shared<Inner>()) {}
+
+    [[nodiscard]] bool allocate(std::size_t count) {
+        auto next = std::make_shared<Inner>();
+        if (!next->allocate(count)) {
+            return false;
+        }
+        ptr_ = std::move(next);
+        return true;
+    }
+
+    void zero() noexcept {
+        if (ptr_) {
+            ptr_->zero();
+        }
+    }
+
+    T* data() noexcept { return ptr_ ? ptr_->data() : nullptr; }
+    const T* data() const noexcept { return ptr_ ? ptr_->data() : nullptr; }
+    std::size_t size() const noexcept { return ptr_ ? ptr_->size() : 0; }
+    bool empty() const noexcept { return !ptr_ || ptr_->empty(); }
+
+    T& operator[](std::size_t idx) noexcept { return (*ptr_)[idx]; }
+    const T& operator[](std::size_t idx) const noexcept { return (*ptr_)[idx]; }
+
+    const std::shared_ptr<Inner>& shared() const noexcept { return ptr_; }
+
+private:
+    std::shared_ptr<Inner> ptr_;
 };
 
 } // namespace joltsim

@@ -14,9 +14,15 @@ w.add_ground_plane(z=0.0)
 sb = joltsim.SoftBodyDesc()
 sb.name = "cloth"
 sb.pos = [0.0, 0.0, 1.0]
-sb.vertices = [...]          # flat xyz float list (3 * V)
-sb.faces = [...]             # flat triangle indices (3 * F)
-sb.inv_masses = [...]        # optional per-vertex 1/mass (0.0 = pinned)
+# 2x2 quad (4 vertices, 2 triangles), top edge pinned (inv_mass = 0.0)
+sb.vertices = [
+    -0.5, -0.5, 0.0,
+     0.5, -0.5, 0.0,
+     0.5,  0.5, 0.0,
+    -0.5,  0.5, 0.0,
+]
+sb.faces = [0, 1, 2, 0, 2, 3]
+sb.inv_masses = [0.0, 0.0, 1.0, 1.0]
 sb.compliance = 1e-4
 sb.shear_compliance = 1e-4
 sb.bend_compliance = 1e-3
@@ -25,6 +31,8 @@ sb.num_iterations = 8
 sb.pressure = 0.0
 
 sb_idx = w.add_soft_body(sb)
+w.step(1.0 / 60.0)
+print("Soft body vertices:", w.soft_body_vertices(sb_idx))
 ```
 
 ## Runtime Views & Mutation

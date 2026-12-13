@@ -5,6 +5,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
 #include <Jolt/Physics/Body/MassProperties.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -42,6 +43,30 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 2.0f * kPi;
+
+uint64_t pack_pair_key(uint32_t a, uint32_t b) {
+    const uint64_t lo = std::min(a, b);
+    const uint64_t hi = std::max(a, b);
+    return (lo << 32) | hi;
+}
+
+void check_finite_scalar(float v, const char* name) {
+    if (!std::isfinite(v)) {
+        throw std::invalid_argument(std::string(name) + " must be finite");
+    }
+}
+
+void check_finite3(const float v[3], const char* name) {
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) {
+        throw std::invalid_argument(std::string(name) + " must be finite");
+    }
+}
+
+void check_finite4(const float v[4], const char* name) {
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2]) || !std::isfinite(v[3])) {
+        throw std::invalid_argument(std::string(name) + " must be finite");
+    }
+}
 
 JPH::Quat to_jph_quat(const float q[4]) {
     JPH::Quat jq(q[0], q[1], q[2], q[3]);
@@ -126,15 +151,23 @@ JPH::RefConst<JPH::Shape> build_single_shape(const ShapeDesc& s, JPH::Quat& out_
                 out_error = "Mesh requires non-empty xyz vertices and triangle indices";
                 return nullptr;
             }
+            const uint32_t num_verts = static_cast<uint32_t>(s.vertices.size() / 3);
             JPH::VertexList verts;
-            verts.reserve(s.vertices.size() / 3);
+            verts.reserve(num_verts);
             for (size_t i = 0; i < s.vertices.size(); i += 3) {
                 verts.emplace_back(s.vertices[i], s.vertices[i + 1], s.vertices[i + 2]);
             }
             JPH::IndexedTriangleList tris;
             tris.reserve(s.indices.size() / 3);
             for (size_t i = 0; i < s.indices.size(); i += 3) {
-                tris.emplace_back(s.indices[i], s.indices[i + 1], s.indices[i + 2]);
+                const uint32_t i0 = s.indices[i];
+                const uint32_t i1 = s.indices[i + 1];
+                const uint32_t i2 = s.indices[i + 2];
+                if (i0 >= num_verts || i1 >= num_verts || i2 >= num_verts) {
+                    out_error = "Mesh triangle index out of range";
+                    return nullptr;
+                }
+                tris.emplace_back(i0, i1, i2);
             }
             settings = new JPH::MeshShapeSettings(std::move(verts), std::move(tris));
             break;
@@ -297,7 +330,24 @@ void World::set_gravity(float x, float y, float z) {
 }
 
 void World::set_solver_config(const SolverConfig& cfg) {
-    config_ = cfg;
+    if (cfg.max_contacts != config_.max_contacts) {
+        if (!contacts_.allocate(cfg.max_contacts)) {
+            throw std::bad_alloc();
+        }
+        contact_count_.store(0, std::memory_order_relaxed);
+        config_.max_contacts = cfg.max_contacts;
+        if (contact_listener_) {
+            contact_listener_->set_max_contacts(cfg.max_contacts);
+        }
+    }
+    config_.num_velocity_steps = cfg.num_velocity_steps;
+    config_.num_position_steps = cfg.num_position_steps;
+    config_.baumgarte = cfg.baumgarte;
+    config_.penetration_slop = cfg.penetration_slop;
+    config_.speculative_contact_distance = cfg.speculative_contact_distance;
+    config_.max_penetration_distance = cfg.max_penetration_distance;
+    config_.allow_sleeping = cfg.allow_sleeping;
+    config_.constraint_warm_start = cfg.constraint_warm_start;
     apply_solver_settings();
 }
 
@@ -328,6 +378,13 @@ uint32_t World::add_ground_plane(float z, float friction, float restitution) {
 }
 
 uint32_t World::add_body(const BodyDesc& desc) {
+    if (!desc.is_static && !desc.is_kinematic) {
+        for (const auto& s : desc.collision_shapes) {
+            if (s.type == ShapeType::Mesh || s.type == ShapeType::HeightField) {
+                throw std::invalid_argument("Mesh and HeightField shapes require is_static=True or is_kinematic=True");
+            }
+        }
+    }
     std::string err;
     JPH::RefConst<JPH::Shape> shape = build_body_shape(desc, err);
     if (shape == nullptr) {
@@ -407,6 +464,7 @@ uint32_t World::add_body(const BodyDesc& desc) {
     });
     broadphase_dirty_ = true;
     has_initial_snapshot_ = false;
+    apply_collision_filters_for_new_body(idx);
 
     reallocate_buffers();
     sync_buffers(last_substep_dt_);
@@ -418,19 +476,63 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
         throw std::runtime_error("ArticulationDesc must have at least one link");
     }
 
+    const uint32_t n_links = static_cast<uint32_t>(desc.links.size());
+    if (body_ids_.size() + n_links > config_.max_bodies) {
+        throw std::runtime_error("World max_bodies exceeded by add_articulation");
+    }
+    for (const auto& jd : desc.joints) {
+        if (jd.parent_link_idx >= n_links || jd.child_link_idx >= n_links) {
+            throw std::runtime_error("Joint '" + jd.name + "' has out-of-range link index");
+        }
+        if (jd.parent_link_idx == jd.child_link_idx) {
+            throw std::runtime_error("Joint '" + jd.name + "' cannot connect a link to itself");
+        }
+        if (jd.type == JointType::Revolute || jd.type == JointType::Prismatic) {
+            if (!std::isfinite(jd.lower_limit) || !std::isfinite(jd.upper_limit) || jd.lower_limit > jd.upper_limit) {
+                throw std::invalid_argument("Joint '" + jd.name + "' has invalid or inverted joint limits");
+            }
+        }
+    }
+
+    // Build all link shapes before mutating world state so invalid shapes leave World untouched.
+    std::vector<JPH::RefConst<JPH::Shape>> link_shapes;
+    link_shapes.reserve(n_links);
+    for (uint32_t li = 0; li < n_links; ++li) {
+        const bool is_static = desc.links[li].is_static || (li == 0 && desc.fixed_base);
+        if (!is_static && !desc.links[li].is_kinematic) {
+            for (const auto& s : desc.links[li].collision_shapes) {
+                if (s.type == ShapeType::Mesh || s.type == ShapeType::HeightField) {
+                    throw std::invalid_argument("Mesh and HeightField shapes require static or kinematic link");
+                }
+            }
+        }
+        std::string err;
+        JPH::RefConst<JPH::Shape> shape = build_body_shape(desc.links[li], err);
+        if (shape == nullptr) {
+            throw std::runtime_error("Failed to build link shape '" + desc.links[li].name + "': " + err);
+        }
+        link_shapes.push_back(std::move(shape));
+    }
+
     ArticulationRuntime art;
     art.fixed_base = desc.fixed_base;
     art.body_idx_base = static_cast<uint32_t>(body_ids_.size());
 
-    const uint32_t n_links = static_cast<uint32_t>(desc.links.size());
+    const size_t prev_bodies_size = body_ids_.size();
+    const size_t prev_filter_size = body_filter_groups_.size();
+    std::vector<uint64_t> added_disabled_keys;
+
     art.group_filter = new JPH::GroupFilterTable(n_links);
     if (desc.disable_adjacent_collisions) {
         for (const auto& jd : desc.joints) {
-            if (jd.parent_link_idx < n_links && jd.child_link_idx < n_links && jd.parent_link_idx != jd.child_link_idx) {
+            if (jd.parent_link_idx != jd.child_link_idx) {
                 art.group_filter->DisableCollision(jd.parent_link_idx, jd.child_link_idx);
                 const uint32_t b1 = art.body_idx_base + jd.parent_link_idx;
                 const uint32_t b2 = art.body_idx_base + jd.child_link_idx;
-                explicit_disabled_pairs_.emplace_back(std::min(b1, b2), std::max(b1, b2));
+                const uint64_t key = pack_pair_key(b1, b2);
+                if (explicit_disabled_pairs_.insert(key).second) {
+                    added_disabled_keys.push_back(key);
+                }
                 world_group_filter_->DisableCollision(b1, b2);
             }
         }
@@ -440,85 +542,105 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
             art.group_filter->DisableCollision(pair.first, pair.second);
             const uint32_t b1 = art.body_idx_base + pair.first;
             const uint32_t b2 = art.body_idx_base + pair.second;
-            explicit_disabled_pairs_.emplace_back(std::min(b1, b2), std::max(b1, b2));
+            const uint64_t key = pack_pair_key(b1, b2);
+            if (explicit_disabled_pairs_.insert(key).second) {
+                added_disabled_keys.push_back(key);
+            }
             world_group_filter_->DisableCollision(b1, b2);
         }
     }
 
-    const uint32_t group_id = next_collision_group_id_++;
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
-
-    for (uint32_t li = 0; li < n_links; ++li) {
-        BodyDesc link_desc = desc.links[li];
-        if (li == 0 && desc.fixed_base) {
-            link_desc.is_static = true;
-        }
-        std::string err;
-        JPH::RefConst<JPH::Shape> shape = build_body_shape(link_desc, err);
-        if (shape == nullptr) {
-            throw std::runtime_error("Failed to build link shape '" + link_desc.name + "': " + err);
-        }
-
-        const JPH::EMotionType motion = link_desc.is_static
-            ? JPH::EMotionType::Static
-            : (link_desc.is_kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic);
-        const JPH::ObjectLayer layer = link_desc.is_static ? Layers::NON_MOVING : Layers::MOVING;
-        const JPH::RVec3 pos(link_desc.pos[0], link_desc.pos[1], link_desc.pos[2]);
-        const JPH::Quat rot = to_jph_quat(link_desc.quat);
-
-        JPH::BodyCreationSettings bcs(shape.GetPtr(), pos, rot, motion, layer);
-        const uint32_t body_idx = art.body_idx_base + li;
-        if (body_idx >= body_filter_groups_.size()) {
-            body_filter_groups_.resize(body_idx + 1, 0xFFFFFFFFu);
-            body_filter_masks_.resize(body_idx + 1, 0xFFFFFFFFu);
-        }
-        bcs.mCollisionGroup = JPH::CollisionGroup(world_group_filter_.GetPtr(), 0, body_idx);
-        bcs.mFriction = link_desc.friction;
-        bcs.mRestitution = link_desc.restitution;
-        bcs.mLinearDamping = link_desc.linear_damping;
-        bcs.mAngularDamping = link_desc.angular_damping;
-        bcs.mAllowSleeping = config_.allow_sleeping;
-        bcs.mUserData = static_cast<uint64_t>(body_ids_.size());
-
-        if (!link_desc.is_static) {
-            if (link_desc.has_explicit_inertia) {
-                bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-                JPH::MassProperties mp;
-                mp.mMass = std::max(1e-5f, link_desc.mass);
-                const float* m = link_desc.inertia_3x3;
-                const float s = std::max(1.0f, link_desc.inertia_scale);
-                const float floor_diag = std::max(0.0f, link_desc.min_inertia_diag);
-                mp.mInertia = JPH::Mat44(
-                    JPH::Vec4(std::max(floor_diag, m[0] * s), m[3] * s, m[6] * s, 0.0f),
-                    JPH::Vec4(m[1] * s, std::max(floor_diag, m[4] * s), m[7] * s, 0.0f),
-                    JPH::Vec4(m[2] * s, m[5] * s, std::max(floor_diag, m[8] * s), 0.0f),
-                    JPH::Vec4(0.0f, 0.0f, 0.0f, 1.0f));
-                bcs.mMassPropertiesOverride = mp;
-            } else if (link_desc.mass > 0.0f) {
-                bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-                bcs.mMassPropertiesOverride.mMass = link_desc.mass;
-                bcs.mInertiaMultiplier = std::max(1.0f, link_desc.inertia_scale);
+    auto rollback = [&]() {
+        for (auto& jr : art.joints) {
+            if (jr.constraint != nullptr) {
+                physics_system_->RemoveConstraint(jr.constraint);
             }
         }
-
-        JPH::Body* body = bi.CreateBody(bcs);
-        if (body == nullptr) {
-            throw std::runtime_error("Jolt CreateBody failed for articulation link '" + link_desc.name + "'");
+        for (const JPH::BodyID bid : art.link_body_ids) {
+            bi.RemoveBody(bid);
+            bi.DestroyBody(bid);
         }
-        const JPH::BodyID bid = body->GetID();
-        bi.AddBody(bid, link_desc.is_static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-
-        art.link_body_ids.push_back(bid);
-        art.initial_link_pos.push_back(pos);
-        art.initial_link_quat.push_back(rot);
-
-        body_ids_.push_back(bid);
-        initial_bodies_.push_back(BodyInitialState{pos, rot, link_desc.is_static});
-    }
+        for (const uint64_t key : added_disabled_keys) {
+            explicit_disabled_pairs_.erase(key);
+            const uint32_t b1 = static_cast<uint32_t>(key >> 32);
+            const uint32_t b2 = static_cast<uint32_t>(key & 0xFFFFFFFFu);
+            world_group_filter_->EnableCollision(b1, b2);
+        }
+        body_ids_.resize(prev_bodies_size);
+        initial_bodies_.resize(prev_bodies_size);
+        body_filter_groups_.resize(prev_filter_size);
+        body_filter_masks_.resize(prev_filter_size);
+    };
 
     uint32_t q_offset = desc.fixed_base ? 0 : 7;
     uint32_t v_offset = desc.fixed_base ? 0 : 6;
     uint32_t u_offset = 0;
+
+    try {
+        for (uint32_t li = 0; li < n_links; ++li) {
+            BodyDesc link_desc = desc.links[li];
+            if (li == 0 && desc.fixed_base) {
+                link_desc.is_static = true;
+            }
+            const JPH::RefConst<JPH::Shape>& shape = link_shapes[li];
+
+            const JPH::EMotionType motion = link_desc.is_static
+                ? JPH::EMotionType::Static
+                : (link_desc.is_kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic);
+            const JPH::ObjectLayer layer = link_desc.is_static ? Layers::NON_MOVING : Layers::MOVING;
+            const JPH::RVec3 pos(link_desc.pos[0], link_desc.pos[1], link_desc.pos[2]);
+            const JPH::Quat rot = to_jph_quat(link_desc.quat);
+
+            JPH::BodyCreationSettings bcs(shape.GetPtr(), pos, rot, motion, layer);
+            const uint32_t body_idx = art.body_idx_base + li;
+            if (body_idx >= body_filter_groups_.size()) {
+                body_filter_groups_.resize(body_idx + 1, 0xFFFFFFFFu);
+                body_filter_masks_.resize(body_idx + 1, 0xFFFFFFFFu);
+            }
+            bcs.mCollisionGroup = JPH::CollisionGroup(world_group_filter_.GetPtr(), 0, body_idx);
+            bcs.mFriction = link_desc.friction;
+            bcs.mRestitution = link_desc.restitution;
+            bcs.mLinearDamping = link_desc.linear_damping;
+            bcs.mAngularDamping = link_desc.angular_damping;
+            bcs.mAllowSleeping = config_.allow_sleeping;
+            bcs.mUserData = static_cast<uint64_t>(body_ids_.size());
+
+            if (!link_desc.is_static) {
+                if (link_desc.has_explicit_inertia) {
+                    bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                    JPH::MassProperties mp;
+                    mp.mMass = std::max(1e-5f, link_desc.mass);
+                    const float* m = link_desc.inertia_3x3;
+                    const float s = std::max(1.0f, link_desc.inertia_scale);
+                    const float floor_diag = std::max(0.0f, link_desc.min_inertia_diag);
+                    mp.mInertia = JPH::Mat44(
+                        JPH::Vec4(std::max(floor_diag, m[0] * s), m[3] * s, m[6] * s, 0.0f),
+                        JPH::Vec4(m[1] * s, std::max(floor_diag, m[4] * s), m[7] * s, 0.0f),
+                        JPH::Vec4(m[2] * s, m[5] * s, std::max(floor_diag, m[8] * s), 0.0f),
+                        JPH::Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                    bcs.mMassPropertiesOverride = mp;
+                } else if (link_desc.mass > 0.0f) {
+                    bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+                    bcs.mMassPropertiesOverride.mMass = link_desc.mass;
+                    bcs.mInertiaMultiplier = std::max(1.0f, link_desc.inertia_scale);
+                }
+            }
+
+            JPH::Body* body = bi.CreateBody(bcs);
+            if (body == nullptr) {
+                throw std::runtime_error("Jolt CreateBody failed for articulation link '" + link_desc.name + "'");
+            }
+            const JPH::BodyID bid = body->GetID();
+            bi.AddBody(bid, link_desc.is_static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+
+            art.link_body_ids.push_back(bid);
+            art.initial_link_pos.push_back(pos);
+            art.initial_link_quat.push_back(rot);
+
+            body_ids_.push_back(bid);
+            initial_bodies_.push_back(BodyInitialState{pos, rot, link_desc.is_static});
+        }
 
     const JPH::BodyLockInterfaceNoLock& lock_iface = physics_system_->GetBodyLockInterfaceNoLock();
 
@@ -646,6 +768,10 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
         }
         art.joints.push_back(std::move(jr));
     }
+    } catch (...) {
+        rollback();
+        throw;
+    }
 
     for (auto& jr : art.joints) {
         if (jr.mimic_joint_idx >= 0 && static_cast<size_t>(jr.mimic_joint_idx) < art.joints.size()) {
@@ -705,6 +831,9 @@ uint32_t World::add_articulation(const ArticulationDesc& desc) {
         });
     }
     articulations_.push_back(std::move(art));
+    for (uint32_t li = 0; li < n_links; ++li) {
+        apply_collision_filters_for_new_body(static_cast<uint32_t>(prev_bodies_size) + li);
+    }
     broadphase_dirty_ = true;
     has_initial_snapshot_ = false;
 
@@ -735,6 +864,9 @@ uint32_t World::step(float dt, int substeps) {
 }
 
 uint32_t World::step_with(float dt, int substeps, JPH::TempAllocator* temp_alloc, JPH::JobSystem* job_sys) {
+    if (!std::isfinite(dt) || dt <= 0.0f) {
+        throw std::invalid_argument("dt must be finite and > 0");
+    }
     if (broadphase_dirty_) {
         optimize_broadphase();
     }
@@ -760,6 +892,33 @@ uint32_t World::step_with(float dt, int substeps, JPH::TempAllocator* temp_alloc
     }
 
     const JPH::EPhysicsUpdateError err = physics_system_->Update(dt, steps, temp_alloc, job_sys);
+    for (auto& rc : runtime_constraints_) {
+        if (rc.constraint == nullptr || rc.max_force <= 0.0f || !rc.constraint->GetEnabled()) {
+            continue;
+        }
+        float lambda_len = 0.0f;
+        switch (rc.constraint->GetSubType()) {
+            case JPH::EConstraintSubType::Fixed:
+                lambda_len = static_cast<const JPH::FixedConstraint*>(rc.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+                break;
+            case JPH::EConstraintSubType::Point:
+                lambda_len = static_cast<const JPH::PointConstraint*>(rc.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+                break;
+            case JPH::EConstraintSubType::Hinge:
+                lambda_len = static_cast<const JPH::HingeConstraint*>(rc.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+                break;
+            case JPH::EConstraintSubType::Slider:
+                lambda_len = static_cast<const JPH::SliderConstraint*>(rc.constraint.GetPtr())->GetTotalLambdaPosition().Length();
+                break;
+            default:
+                break;
+        }
+        const float force = lambda_len / std::max(1e-6f, last_substep_dt_);
+        if (force > rc.max_force) {
+            // Keep constraint registered in PhysicsSystem (just disabled) so initial snapshot RestoreState remains valid.
+            rc.constraint->SetEnabled(false);
+        }
+    }
     sync_buffers(last_substep_dt_);
     const float inv_dt = (dt > 0.0f) ? (1.0f / dt) : 0.0f;
     for (size_t i = 0; i < n3; ++i) {
@@ -829,16 +988,20 @@ void World::sync_buffers(float substep_dt) {
 }
 
 void World::reset() {
+    bool restored = false;
     if (has_initial_snapshot_ && initial_snapshot_) {
         initial_snapshot_->Rewind();
-        physics_system_->RestoreState(*initial_snapshot_);
-        for (auto& art : articulations_) {
-            for (auto& j : art.joints) {
-                j.last_raw_angle = -j.zero_offset;
-                j.unwrapped_angle = 0.0f;
+        restored = physics_system_->RestoreState(*initial_snapshot_);
+        if (restored) {
+            for (auto& art : articulations_) {
+                for (auto& j : art.joints) {
+                    j.last_raw_angle = -j.zero_offset;
+                    j.unwrapped_angle = 0.0f;
+                }
             }
         }
-    } else {
+    }
+    if (!restored) {
         JPH::BodyInterface& bi = physics_system_->GetBodyInterfaceNoLock();
         for (size_t i = 0; i < body_ids_.size(); ++i) {
             const auto& init = initial_bodies_[i];
@@ -851,6 +1014,11 @@ void World::reset() {
         }
         for (auto& art : articulations_) {
             art.reset(*physics_system_);
+        }
+    }
+    for (auto& rc : runtime_constraints_) {
+        if (rc.constraint != nullptr) {
+            rc.constraint->SetEnabled(true);
         }
     }
     ctrl_.zero();
@@ -923,6 +1091,8 @@ void World::set_body_pose(uint32_t body_idx, const float pos[3], const float qua
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
+    check_finite3(pos, "pos");
+    check_finite4(quat, "quat");
     JPH::BodyInterface& bi = physics_system_->GetBodyInterfaceNoLock();
     const JPH::BodyID bid = body_ids_[body_idx];
     const bool is_static = (bi.GetMotionType(bid) == JPH::EMotionType::Static);
@@ -1029,10 +1199,10 @@ std::string World::save_state() const {
     return out;
 }
 
-void World::load_state(const std::string& data) {
+void World::validate_state(const std::string& data) const {
     size_t offset = 0;
     auto read_raw = [&data, &offset](void* dst, size_t n) {
-        if (offset + n > data.size()) {
+        if (n > data.size() - offset) {
             throw std::runtime_error("Corrupt state snapshot (truncated)");
         }
         std::memcpy(dst, data.data() + offset, n);
@@ -1048,30 +1218,95 @@ void World::load_state(const std::string& data) {
     read_raw(&ctrl_len, sizeof(ctrl_len));
     read_raw(&art_count, sizeof(art_count));
 
-    if (offset + jolt_len > data.size() || ctrl_len != total_nu_ || art_count != articulations_.size()) {
+    if (jolt_len > data.size() - offset || ctrl_len != total_nu_ || art_count != articulations_.size()) {
+        throw std::runtime_error("State snapshot dimensions do not match World");
+    }
+    offset += jolt_len;
+
+    const size_t ctrl_bytes = static_cast<size_t>(ctrl_len) * sizeof(float);
+    if (ctrl_bytes > data.size() - offset) {
+        throw std::runtime_error("Corrupt state snapshot (truncated ctrl)");
+    }
+    offset += ctrl_bytes;
+
+    for (size_t ai = 0; ai < articulations_.size(); ++ai) {
+        uint32_t nj = 0;
+        read_raw(&nj, sizeof(nj));
+        if (nj != articulations_[ai].joints.size()) {
+            throw std::runtime_error("Articulation joint count mismatch in snapshot");
+        }
+        const size_t j_bytes = static_cast<size_t>(nj) * 2u * sizeof(float);
+        if (j_bytes > data.size() - offset) {
+            throw std::runtime_error("Corrupt state snapshot (truncated joint angles)");
+        }
+        offset += j_bytes;
+    }
+}
+
+void World::load_state(const std::string& data) {
+    size_t offset = 0;
+    auto read_raw = [&data, &offset](void* dst, size_t n) {
+        if (n > data.size() - offset) {
+            throw std::runtime_error("Corrupt state snapshot (truncated)");
+        }
+        std::memcpy(dst, data.data() + offset, n);
+        offset += n;
+    };
+
+    uint32_t magic = 0, jolt_len = 0, ctrl_len = 0, art_count = 0;
+    read_raw(&magic, sizeof(magic));
+    if (magic != 0x4A534D31) {
+        throw std::runtime_error("Invalid state snapshot magic");
+    }
+    read_raw(&jolt_len, sizeof(jolt_len));
+    read_raw(&ctrl_len, sizeof(ctrl_len));
+    read_raw(&art_count, sizeof(art_count));
+
+    if (jolt_len > data.size() - offset || ctrl_len != total_nu_ || art_count != articulations_.size()) {
         throw std::runtime_error("State snapshot dimensions do not match World");
     }
 
-    JPH::StateRecorderImpl rec;
-    rec.WriteBytes(data.data() + offset, jolt_len);
+    const size_t jolt_offset = offset;
     offset += jolt_len;
+
+    // Parse and validate trailing ctrl and joint metadata before mutating Jolt state.
+    std::vector<float> next_ctrl(ctrl_len);
+    if (ctrl_len > 0) {
+        read_raw(next_ctrl.data(), static_cast<size_t>(ctrl_len) * sizeof(float));
+    }
+    struct SavedJointAngles {
+        float last_raw_angle = 0.0f;
+        float unwrapped_angle = 0.0f;
+    };
+    std::vector<std::vector<SavedJointAngles>> next_joint_angles(articulations_.size());
+    for (size_t ai = 0; ai < articulations_.size(); ++ai) {
+        uint32_t nj = 0;
+        read_raw(&nj, sizeof(nj));
+        if (nj != articulations_[ai].joints.size()) {
+            throw std::runtime_error("Articulation joint count mismatch in snapshot");
+        }
+        next_joint_angles[ai].resize(nj);
+        for (uint32_t ji = 0; ji < nj; ++ji) {
+            read_raw(&next_joint_angles[ai][ji].last_raw_angle, sizeof(float));
+            read_raw(&next_joint_angles[ai][ji].unwrapped_angle, sizeof(float));
+        }
+    }
+
+    JPH::StateRecorderImpl rec;
+    rec.WriteBytes(data.data() + jolt_offset, jolt_len);
     rec.Rewind();
     if (!physics_system_->RestoreState(rec)) {
         throw std::runtime_error("Jolt RestoreState failed");
     }
 
     if (ctrl_len > 0) {
-        read_raw(ctrl_.data(), ctrl_len * sizeof(float));
+        std::memcpy(ctrl_.data(), next_ctrl.data(), static_cast<size_t>(ctrl_len) * sizeof(float));
     }
-    for (auto& art : articulations_) {
-        uint32_t nj = 0;
-        read_raw(&nj, sizeof(nj));
-        if (nj != art.joints.size()) {
-            throw std::runtime_error("Articulation joint count mismatch in snapshot");
-        }
-        for (auto& j : art.joints) {
-            read_raw(&j.last_raw_angle, sizeof(float));
-            read_raw(&j.unwrapped_angle, sizeof(float));
+    for (size_t ai = 0; ai < articulations_.size(); ++ai) {
+        auto& joints = articulations_[ai].joints;
+        for (size_t ji = 0; ji < joints.size(); ++ji) {
+            joints[ji].last_raw_angle = next_joint_angles[ai][ji].last_raw_angle;
+            joints[ji].unwrapped_angle = next_joint_angles[ai][ji].unwrapped_angle;
         }
     }
 
@@ -1102,7 +1337,13 @@ uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
     }
     shared->mFaces.reserve(nf);
     for (uint32_t i = 0; i < nf; ++i) {
-        JPH::SoftBodySharedSettings::Face f(desc.faces[i * 3 + 0], desc.faces[i * 3 + 1], desc.faces[i * 3 + 2]);
+        const uint32_t v0 = desc.faces[i * 3 + 0];
+        const uint32_t v1 = desc.faces[i * 3 + 1];
+        const uint32_t v2 = desc.faces[i * 3 + 2];
+        if (v0 >= nv || v1 >= nv || v2 >= nv) {
+            throw std::out_of_range("SoftBodyDesc.faces index out of range");
+        }
+        JPH::SoftBodySharedSettings::Face f(v0, v1, v2);
         if (!f.IsDegenerate()) {
             shared->AddFace(f);
         }
@@ -1132,6 +1373,8 @@ uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
     sbcs.mVertexRadius = desc.vertex_radius;
     sbcs.mFacesDoubleSided = desc.faces_double_sided;
     sbcs.mAllowSleeping = config_.allow_sleeping;
+    const uint32_t sb_idx = static_cast<uint32_t>(soft_bodies_.size());
+    sbcs.mUserData = WorldContactListener::kSoftBodyUserDataTag | static_cast<uint64_t>(sb_idx);
 
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
     JPH::BodyID bid = bi.CreateAndAddSoftBody(sbcs, JPH::EActivation::Activate);
@@ -1153,7 +1396,6 @@ uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
         rt.faces[i * 3 + 2] = shared->mFaces[i].mVertex[2];
     }
 
-    const uint32_t sb_idx = static_cast<uint32_t>(soft_bodies_.size());
     SceneSoftBodyMeta sb_meta;
     sb_meta.sb_idx = sb_idx;
     sb_meta.name = desc.name.empty() ? ("soft_body_" + std::to_string(sb_idx)) : desc.name;
@@ -1166,6 +1408,20 @@ uint32_t World::add_soft_body(const SoftBodyDesc& desc) {
     has_initial_snapshot_ = false;
     sync_buffers(last_substep_dt_);
     return sb_idx;
+}
+
+const std::shared_ptr<AlignedBuffer<float, 64>>& World::soft_body_vertices_shared(uint32_t sb_idx) const {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].vertices_world.shared();
+}
+
+const std::shared_ptr<AlignedBuffer<uint32_t, 64>>& World::soft_body_faces_shared(uint32_t sb_idx) const {
+    if (sb_idx >= soft_bodies_.size()) {
+        throw std::out_of_range("sb_idx out of range");
+    }
+    return soft_bodies_[sb_idx].faces.shared();
 }
 
 uint32_t World::soft_body_vertex_count(uint32_t sb_idx) const {
@@ -1229,6 +1485,10 @@ void World::apply_external_force(uint32_t body_idx,
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
+    check_finite3(force, "force");
+    if (pos != nullptr) {
+        check_finite3(pos, "pos");
+    }
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
     const JPH::BodyID bid = body_ids_[body_idx];
     JPH::Vec3 f(force[0], force[1], force[2]);
@@ -1262,6 +1522,7 @@ void World::apply_external_torque(uint32_t body_idx, const float torque[3], bool
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
+    check_finite3(torque, "torque");
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
     const JPH::BodyID bid = body_ids_[body_idx];
     JPH::Vec3 tau(torque[0], torque[1], torque[2]);
@@ -1283,6 +1544,11 @@ void World::change_dynamics(uint32_t body_idx,
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
+    check_finite_scalar(mass, "mass");
+    check_finite_scalar(friction, "friction");
+    check_finite_scalar(restitution, "restitution");
+    check_finite_scalar(linear_damping, "linear_damping");
+    check_finite_scalar(angular_damping, "angular_damping");
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
     const JPH::BodyID bid = body_ids_[body_idx];
     if (friction >= 0.0f) {
@@ -1327,20 +1593,22 @@ uint32_t World::add_constraint(const RuntimeConstraintDesc& desc) {
     }
 
     const JPH::BodyID bid1 = body_ids_[desc.body1];
-    JPH::Body* b1 = nullptr;
+    std::array<JPH::BodyID, 2> bids = {bid1, JPH::BodyID()};
+    int n_lock = 1;
+    if (desc.body2 >= 0) {
+        bids[1] = body_ids_[desc.body2];
+        n_lock = 2;
+    }
+    JPH::BodyLockMultiWrite lock(physics_system_->GetBodyLockInterface(), bids.data(), n_lock);
+    JPH::Body* b1 = lock.GetBody(0);
+    if (b1 == nullptr) {
+        throw std::runtime_error("Failed to lock body1");
+    }
     JPH::Body* b2 = &JPH::Body::sFixedToWorld;
-    {
-        JPH::BodyLockWrite l1(physics_system_->GetBodyLockInterface(), bid1);
-        if (!l1.Succeeded()) {
-            throw std::runtime_error("Failed to lock body1");
-        }
-        b1 = &l1.GetBody();
-        if (desc.body2 >= 0) {
-            JPH::BodyLockWrite l2(physics_system_->GetBodyLockInterface(), body_ids_[desc.body2]);
-            if (!l2.Succeeded()) {
-                throw std::runtime_error("Failed to lock body2");
-            }
-            b2 = &l2.GetBody();
+    if (desc.body2 >= 0) {
+        b2 = lock.GetBody(1);
+        if (b2 == nullptr) {
+            throw std::runtime_error("Failed to lock body2");
         }
     }
 
@@ -1378,10 +1646,12 @@ uint32_t World::add_constraint(const RuntimeConstraintDesc& desc) {
         ss.mSliderAxis2 = ax;
         c = ss.Create(*b1, *b2);
     }
+    lock.ReleaseLocks();
 
     physics_system_->AddConstraint(c);
     const uint32_t cid = static_cast<uint32_t>(runtime_constraints_.size());
-    runtime_constraints_.push_back(c);
+    runtime_constraints_.push_back(RuntimeConstraintEntry{c, desc.max_force});
+    has_initial_snapshot_ = false;
     return cid;
 }
 
@@ -1389,9 +1659,10 @@ void World::remove_constraint(uint32_t constraint_id) {
     if (constraint_id >= runtime_constraints_.size()) {
         throw std::out_of_range("constraint_id out of range");
     }
-    if (runtime_constraints_[constraint_id] != nullptr) {
-        physics_system_->RemoveConstraint(runtime_constraints_[constraint_id]);
-        runtime_constraints_[constraint_id] = nullptr;
+    if (runtime_constraints_[constraint_id].constraint != nullptr) {
+        physics_system_->RemoveConstraint(runtime_constraints_[constraint_id].constraint);
+        runtime_constraints_[constraint_id].constraint = nullptr;
+        has_initial_snapshot_ = false;
     }
 }
 
@@ -1400,13 +1671,15 @@ std::vector<ClosestPointResult> World::get_closest_points(uint32_t body1, uint32
         throw std::out_of_range("body_idx out of range");
     }
     std::vector<ClosestPointResult> results;
-    JPH::BodyLockRead l1(physics_system_->GetBodyLockInterface(), body_ids_[body1]);
-    JPH::BodyLockRead l2(physics_system_->GetBodyLockInterface(), body_ids_[body2]);
-    if (!l1.Succeeded() || !l2.Succeeded()) {
+    const std::array<JPH::BodyID, 2> bids = {body_ids_[body1], body_ids_[body2]};
+    JPH::BodyLockMultiRead lock(physics_system_->GetBodyLockInterface(), bids.data(), 2);
+    const JPH::Body* bp1 = lock.GetBody(0);
+    const JPH::Body* bp2 = lock.GetBody(1);
+    if (bp1 == nullptr || bp2 == nullptr) {
         return results;
     }
-    const JPH::Body& b1 = l1.GetBody();
-    const JPH::Body& b2 = l2.GetBody();
+    const JPH::Body& b1 = *bp1;
+    const JPH::Body& b2 = *bp2;
 
     JPH::CollideShapeSettings settings;
     settings.mMaxSeparationDistance = max_dist;
@@ -1452,13 +1725,17 @@ std::vector<uint32_t> World::get_overlapping_objects(const float aabb_min[3], co
 
     std::vector<uint32_t> out;
     out.reserve(collector.mHits.size());
+    const JPH::BodyLockInterfaceNoLock& lock_iface = physics_system_->GetBodyLockInterfaceNoLock();
     for (const JPH::BodyID& bid : collector.mHits) {
-        for (uint32_t i = 0; i < static_cast<uint32_t>(body_ids_.size()); ++i) {
-            if (body_ids_[i] == bid) {
-                out.push_back(i);
-                break;
-            }
+        JPH::BodyLockRead lock(lock_iface, bid);
+        if (!lock.Succeeded()) {
+            continue;
         }
+        const uint64_t ud = lock.GetBody().GetUserData();
+        if ((ud & WorldContactListener::kSoftBodyUserDataTag) != 0ULL) {
+            continue;
+        }
+        out.push_back(static_cast<uint32_t>(ud));
     }
     return out;
 }
@@ -1549,19 +1826,41 @@ std::vector<float> World::get_imu(uint32_t body_idx, bool include_gravity) const
     };
 }
 
+void World::apply_collision_filters_for_new_body(uint32_t body_idx) {
+    const uint32_t group = body_filter_groups_[body_idx];
+    const uint32_t mask = body_filter_masks_[body_idx];
+    for (uint32_t other = 0; other < static_cast<uint32_t>(body_ids_.size()); ++other) {
+        if (other == body_idx) {
+            continue;
+        }
+        const bool pair_disabled = explicit_disabled_pairs_.count(pack_pair_key(body_idx, other)) > 0;
+        const bool ok = !pair_disabled &&
+                        ((group & body_filter_masks_[other]) != 0u) &&
+                        ((body_filter_groups_[other] & mask) != 0u);
+        if (ok) {
+            world_group_filter_->EnableCollision(body_idx, other);
+        } else {
+            world_group_filter_->DisableCollision(body_idx, other);
+        }
+    }
+}
+
 void World::set_collision_filter_pair(uint32_t body1, uint32_t body2, bool enable) {
     if (body1 >= body_ids_.size() || body2 >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
-    const uint32_t lo = std::min(body1, body2);
-    const uint32_t hi = std::max(body1, body2);
+    const uint64_t key = pack_pair_key(body1, body2);
     if (enable) {
-        explicit_disabled_pairs_.erase(
-            std::remove(explicit_disabled_pairs_.begin(), explicit_disabled_pairs_.end(), std::make_pair(lo, hi)),
-            explicit_disabled_pairs_.end());
-        world_group_filter_->EnableCollision(body1, body2);
+        explicit_disabled_pairs_.erase(key);
+        const bool group_ok = ((body_filter_groups_[body1] & body_filter_masks_[body2]) != 0u) &&
+                              ((body_filter_groups_[body2] & body_filter_masks_[body1]) != 0u);
+        if (group_ok) {
+            world_group_filter_->EnableCollision(body1, body2);
+        } else {
+            world_group_filter_->DisableCollision(body1, body2);
+        }
     } else {
-        explicit_disabled_pairs_.emplace_back(lo, hi);
+        explicit_disabled_pairs_.insert(key);
         world_group_filter_->DisableCollision(body1, body2);
     }
 }
@@ -1572,25 +1871,7 @@ void World::set_collision_filter_group_mask(uint32_t body_idx, uint32_t group, u
     }
     body_filter_groups_[body_idx] = group;
     body_filter_masks_[body_idx] = mask;
-    for (uint32_t other = 0; other < static_cast<uint32_t>(body_ids_.size()); ++other) {
-        if (other == body_idx) {
-            continue;
-        }
-        const uint32_t lo = std::min(body_idx, other);
-        const uint32_t hi = std::max(body_idx, other);
-        const bool pair_disabled = std::find(
-            explicit_disabled_pairs_.begin(),
-            explicit_disabled_pairs_.end(),
-            std::make_pair(lo, hi)) != explicit_disabled_pairs_.end();
-        const bool ok = !pair_disabled &&
-                        ((group & body_filter_masks_[other]) != 0u) &&
-                        ((body_filter_groups_[other] & mask) != 0u);
-        if (ok) {
-            world_group_filter_->EnableCollision(body_idx, other);
-        } else {
-            world_group_filter_->DisableCollision(body_idx, other);
-        }
-    }
+    apply_collision_filters_for_new_body(body_idx);
 }
 
 int32_t World::body_id(const std::string& name) const {
@@ -1620,6 +1901,20 @@ int32_t World::site_id(const std::string& name) const {
     return -1;
 }
 
+uint32_t World::articulation_nq(uint32_t art_idx) const {
+    if (art_idx >= articulations_.size()) {
+        throw std::out_of_range("art_idx out of range");
+    }
+    return articulations_[art_idx].nq;
+}
+
+uint32_t World::articulation_nv(uint32_t art_idx) const {
+    if (art_idx >= articulations_.size()) {
+        throw std::out_of_range("art_idx out of range");
+    }
+    return articulations_[art_idx].nv;
+}
+
 uint32_t World::add_site(const SiteDesc& desc) {
     if (desc.body_idx >= body_ids_.size()) {
         throw std::out_of_range("site body_idx out of range");
@@ -1627,6 +1922,25 @@ uint32_t World::add_site(const SiteDesc& desc) {
     const uint32_t idx = static_cast<uint32_t>(sites_.size());
     sites_.push_back(desc);
     return idx;
+}
+
+uint32_t World::add_articulation_site(uint32_t art_idx, SiteDesc desc) {
+    if (art_idx >= articulations_.size()) {
+        throw std::out_of_range("art_idx out of range");
+    }
+    const auto& art = articulations_[art_idx];
+    if (desc.body_idx >= art.link_body_ids.size()) {
+        throw std::out_of_range("site link_idx out of range for articulation");
+    }
+    desc.body_idx = art.body_idx_base + desc.body_idx;
+    return add_site(desc);
+}
+
+uint32_t World::site_body_idx(uint32_t site_idx) const {
+    if (site_idx >= sites_.size()) {
+        throw std::out_of_range("site_idx out of range");
+    }
+    return sites_[site_idx].body_idx;
 }
 
 std::pair<std::array<float, 3>, std::array<float, 4>> World::get_site_pose(uint32_t site_idx) const {
@@ -1674,14 +1988,24 @@ void World::set_mocap_pose(uint32_t body_idx, const float pos[3], const float qu
     if (body_idx >= body_ids_.size()) {
         throw std::out_of_range("body_idx out of range");
     }
+    check_finite3(pos, "pos");
+    check_finite4(quat, "quat");
+    check_finite_scalar(dt, "dt");
     JPH::BodyInterface& bi = physics_system_->GetBodyInterface();
+    const JPH::BodyID bid = body_ids_[body_idx];
+    const bool is_static = (bi.GetMotionType(bid) == JPH::EMotionType::Static);
+    if (is_static) {
+        throw std::invalid_argument("set_mocap_pose cannot move a static body");
+    }
     const JPH::RVec3 p(pos[0], pos[1], pos[2]);
     const JPH::Quat q = to_jph_quat(quat);
     if (dt > 0.0f) {
-        bi.MoveKinematic(body_ids_[body_idx], p, q, dt);
+        bi.MoveKinematic(bid, p, q, dt);
     } else {
-        bi.SetPositionAndRotation(body_ids_[body_idx], p, q, JPH::EActivation::Activate);
-        bi.SetLinearAndAngularVelocity(body_ids_[body_idx], JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        bi.SetPositionAndRotation(bid, p, q, is_static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+        if (!is_static) {
+            bi.SetLinearAndAngularVelocity(bid, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        }
     }
     sync_buffers(last_substep_dt_);
 }

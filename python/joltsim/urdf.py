@@ -81,20 +81,39 @@ def _parse_origin(elem: Optional[ET.Element]) -> Tuple[np.ndarray, np.ndarray]:
     return xyz, _rpy_to_quat(rpy[0], rpy[1], rpy[2])
 
 
-def _resolve_mesh_path(filename: str, urdf_dir: Path) -> Path:
+def _resolve_mesh_path(filename: str, urdf_dir: Path, mesh_root: Optional[Path] = None) -> Path:
+    base = urdf_dir.resolve()
+    allowed_roots = [base]
+    if mesh_root is not None:
+        allowed_roots.append(Path(mesh_root).resolve())
+    elif base.name.lower() in ("urdf", "urdfs", "robots", "models") and (base.parent / "meshes").is_dir():
+        # Standard ROS layout: pkg/urdf/robot.urdf referencing ../meshes/*.stl
+        allowed_roots.append(base.parent.resolve())
+
+    def _check_allowed(cand: Path) -> Path:
+        resolved = cand.resolve()
+        if any(resolved.is_relative_to(r) for r in allowed_roots):
+            return resolved
+        raise ValueError(f"Mesh path escapes allowed URDF/package root: {filename}")
+
     if filename.startswith("package://"):
-        rel = filename[len("package://"):]
-        cand = urdf_dir / rel
+        rel = Path(filename[len("package://"):])
+        if rel.is_absolute():
+            raise ValueError(f"Mesh path must not be absolute: {filename}")
+        cand = _check_allowed(base / rel)
         if cand.exists():
             return cand
-        parts = Path(rel).parts
+        parts = rel.parts
         if len(parts) > 1:
-            cand2 = urdf_dir / Path(*parts[1:])
-            if cand2.exists():
-                return cand2
+            for root in allowed_roots:
+                cand2 = _check_allowed(root / Path(*parts[1:]))
+                if cand2.exists():
+                    return cand2
         return cand
     p = Path(filename)
-    return p if p.is_absolute() else (urdf_dir / p)
+    if p.is_absolute():
+        return _check_allowed(p)
+    return _check_allowed(base / p)
 
 
 def _load_obj_vertices(path: Path) -> np.ndarray:
@@ -228,9 +247,11 @@ def load_urdf(
     min_inertia_diag: float = 0.0,
     link_friction: float = 0.5,
     merge_fixed_links: bool = True,
+    mesh_root: Optional[str | Path] = None,
 ) -> UrdfModel:
     path = Path(urdf_path)
     urdf_dir = path.parent
+    mesh_root_path = Path(mesh_root) if mesh_root is not None else None
     tree = ET.parse(path)
     root = tree.getroot()
 
@@ -299,7 +320,7 @@ def load_urdf(
                 sd.half_height = 0.5 * float(cap_el.attrib.get("length", "0.1"))
                 rl.shapes.append(sd)
             elif mesh_el is not None:
-                mpath = _resolve_mesh_path(mesh_el.attrib["filename"], urdf_dir)
+                mpath = _resolve_mesh_path(mesh_el.attrib["filename"], urdf_dir, mesh_root_path)
                 scale = _parse_floats(mesh_el.attrib.get("scale"), (1.0, 1.0, 1.0))
                 cache_key = (mpath, scale)
                 if cache_key not in mesh_cache:
@@ -496,10 +517,12 @@ def load_urdf(
         bd.collision_shapes = rl.shapes
 
         if rl.has_inertial and rl.mass > 0.0:
+            has_valid_diag = bool(np.all(np.diag(rl.inertia) > 0.0)) or (min_inertia_diag > 0.0)
             bd.mass = float(rl.mass)
-            bd.has_explicit_inertia = True
-            bd.com_offset = [float(rl.com[0]), float(rl.com[1]), float(rl.com[2])]
-            bd.inertia_3x3 = [float(x) for x in rl.inertia.ravel()]
+            bd.has_explicit_inertia = has_valid_diag
+            if has_valid_diag:
+                bd.com_offset = [float(rl.com[0]), float(rl.com[1]), float(rl.com[2])]
+                bd.inertia_3x3 = [float(x) for x in rl.inertia.ravel()]
             bd.inertia_scale = float(inertia_scale)
             bd.min_inertia_diag = float(min_inertia_diag)
         else:

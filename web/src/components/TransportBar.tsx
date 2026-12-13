@@ -60,6 +60,17 @@ export const TransportBar: React.FC<TransportBarProps> = ({
         <span className="font-semibold text-sm tracking-tight text-[var(--text-primary)]">
           {title}
         </span>
+        <span
+          title={connected ? "WebSocket connected" : "Disconnected — reconnecting"}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[10px] text-[var(--text-secondary)]"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              connected ? "bg-emerald-500" : "bg-amber-500 animate-pulse"
+            }`}
+          />
+          {connected ? "Live" : "Offline"}
+        </span>
       </div>
 
       <div className="flex items-center gap-1.5">

@@ -8,6 +8,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(JOLTSIM_DOUBLE_PRECISION "Use double precision math in JoltPhysics" OFF)
 option(JOLTSIM_CROSS_PLATFORM_DETERMINISTIC "Enable cross-platform determinism in JoltPhysics" ON)
+option(JOLTSIM_PORTABLE_SIMD "Build portable x86_64/SSE4.2 binaries without AVX/AVX2/BMI/F16C" OFF)
 
 # Resolve local workspace JoltPhysics first, then extern/JoltPhysics, then FetchContent v5.7.0
 if(NOT JOLTSIM_JOLT_DIR)
@@ -17,10 +18,13 @@ if(NOT JOLTSIM_JOLT_DIR)
     set(JOLTSIM_JOLT_DIR "${CMAKE_CURRENT_LIST_DIR}/extern/JoltPhysics" CACHE PATH "Path to JoltPhysics root")
   else()
     include(FetchContent)
+    if(POLICY CMP0169)
+      cmake_policy(SET CMP0169 OLD)
+    endif()
     FetchContent_Declare(
       JoltPhysics
       GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
-      GIT_TAG v5.7.0
+      GIT_TAG cf16769bb0ede9c45d57d06068ff0689e9702f5c # v5.7.0
       GIT_SHALLOW TRUE
     )
     FetchContent_GetProperties(JoltPhysics)
@@ -32,6 +36,14 @@ if(NOT JOLTSIM_JOLT_DIR)
 endif()
 
 # Configure JoltPhysics options BEFORE add_subdirectory
+if(JOLTSIM_PORTABLE_SIMD)
+  set(USE_AVX OFF CACHE BOOL "" FORCE)
+  set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+  set(USE_F16C OFF CACHE BOOL "" FORCE)
+  set(USE_LZCNT OFF CACHE BOOL "" FORCE)
+  set(USE_TZCNT OFF CACHE BOOL "" FORCE)
+  set(USE_FMADD OFF CACHE BOOL "" FORCE)
+endif()
 set(DOUBLE_PRECISION ${JOLTSIM_DOUBLE_PRECISION} CACHE BOOL "" FORCE)
 set(CROSS_PLATFORM_DETERMINISTIC ${JOLTSIM_CROSS_PLATFORM_DETERMINISTIC} CACHE BOOL "" FORCE)
 set(OBJECT_LAYER_BITS 16 CACHE STRING "" FORCE)

@@ -14,13 +14,13 @@ from typing import Dict, List
 
 import numpy as np
 import pybullet as p
+import pybullet_data
 
 import joltsim
 
-ROOT = Path(__file__).resolve().parents[2]
-PANDA_URDF = ROOT / "bullet3/examples/pybullet/gym/pybullet_data/franka_panda/panda.urdf"
-A1_URDF = ROOT / "bullet3/examples/pybullet/gym/pybullet_data/a1/a1.urdf"
-PYBULLET_DATA = ROOT / "bullet3/examples/pybullet/gym/pybullet_data"
+PANDA_URDF = joltsim.get_asset_path("franka_panda/panda.urdf")
+A1_URDF = joltsim.get_asset_path("a1/a1.urdf")
+PYBULLET_DATA = Path(pybullet_data.getDataPath())
 
 
 def bench_joltsim(scene: str, num_envs: int, num_steps: int, substeps: int, dt: float) -> float:

@@ -30,8 +30,10 @@ private:
 
 class WorldContactListener final : public JPH::ContactListener {
 public:
+    static constexpr uint64_t kSoftBodyUserDataTag = 0x80000000ULL;
+
     WorldContactListener(uint32_t env_id,
-                         AlignedBuffer<ContactEvent, 64>* buffer,
+                         SharedBuffer<ContactEvent, 64>* buffer,
                          std::atomic<uint32_t>* contact_count,
                          uint32_t max_contacts)
         : env_id_(env_id),
@@ -40,6 +42,7 @@ public:
           max_contacts_(max_contacts) {}
 
     void set_env_id(uint32_t env_id) { env_id_ = env_id; }
+    void set_max_contacts(uint32_t max_contacts) { max_contacts_ = max_contacts; }
 
     struct ContactPairOverride {
         float friction = -1.0f;
@@ -69,7 +72,7 @@ private:
                         bool persisted);
 
     uint32_t env_id_ = 0;
-    AlignedBuffer<ContactEvent, 64>* buffer_ = nullptr;
+    SharedBuffer<ContactEvent, 64>* buffer_ = nullptr;
     std::atomic<uint32_t>* contact_count_ = nullptr;
     uint32_t max_contacts_ = 0;
     std::unordered_map<uint64_t, ContactPairOverride> pair_overrides_;

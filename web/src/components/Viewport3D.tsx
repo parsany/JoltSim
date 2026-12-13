@@ -154,6 +154,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     end: [0, 0, 0],
   });
 
+  useEffect(() => {
+    if (!ikEnabled) {
+      setOrbitEnabled(true);
+    }
+  }, [ikEnabled]);
+
   const handleStartPerturb = (bodyIdx: number, hit: [number, number, number]) => {
     const cam = camRef.current;
     if (!cam) return;
@@ -246,6 +252,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         {ikEnabled && (
           <TransformControls
             mode="translate"
+            onMouseDown={() => setOrbitEnabled(false)}
+            onMouseUp={() => setOrbitEnabled(true)}
             onObjectChange={() => {
               if (ikTargetRef.current) {
                 const p = ikTargetRef.current.position;

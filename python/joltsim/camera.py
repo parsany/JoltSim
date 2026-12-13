@@ -114,7 +114,7 @@ def _shade_hits(
     rgb[..., 0] = 24
     rgb[..., 1] = 26
     rgb[..., 2] = 32
-    hit_mask = seg >= 0
+    hit_mask = seg != -1
     if np.any(hit_mask):
         ids = seg[hit_mask]
         base_r = ((ids * 67 + 90) % 180 + 60).astype(np.float32)
@@ -158,6 +158,10 @@ def _resolve_camera_frame(
     l_pos = np.asarray(local_pos, dtype=np.float32)
     l_quat = np.asarray(local_quat, dtype=np.float32)
 
+    vel_body_idx: Optional[int] = int(body_idx) if body_idx is not None else None
+    if vel_body_idx is None and site_idx is not None:
+        vel_body_idx = int(world.site_body_idx(int(site_idx)))
+
     if is_vec:
         n_envs = int(world.num_envs)
         if site_idx is not None:
@@ -181,10 +185,10 @@ def _resolve_camera_frame(
         up = r_cam[:, :, 1]
         forward = -r_cam[:, :, 2]
 
-        if body_idx is not None:
-            b_lin = np.asarray(world.body_linvel[:, int(body_idx)], dtype=np.float32)
-            b_ang = np.asarray(world.body_angvel[:, int(body_idx)], dtype=np.float32)
-            b_pos = np.asarray(world.body_pos[:, int(body_idx)], dtype=np.float32)
+        if vel_body_idx is not None:
+            b_lin = np.asarray(world.body_linvel[:, vel_body_idx], dtype=np.float32)
+            b_ang = np.asarray(world.body_angvel[:, vel_body_idx], dtype=np.float32)
+            b_pos = np.asarray(world.body_pos[:, vel_body_idx], dtype=np.float32)
             cam_linvel = b_lin + np.cross(b_ang, eye - b_pos)
             cam_angvel = b_ang
         else:
@@ -209,10 +213,10 @@ def _resolve_camera_frame(
     up = r_cam[:, 1]
     forward = -r_cam[:, 2]
 
-    if body_idx is not None:
-        b_lin = np.asarray(world.body_linvel[int(body_idx)], dtype=np.float32)
-        b_ang = np.asarray(world.body_angvel[int(body_idx)], dtype=np.float32)
-        b_pos = np.asarray(world.body_pos[int(body_idx)], dtype=np.float32)
+    if vel_body_idx is not None:
+        b_lin = np.asarray(world.body_linvel[vel_body_idx], dtype=np.float32)
+        b_ang = np.asarray(world.body_angvel[vel_body_idx], dtype=np.float32)
+        b_pos = np.asarray(world.body_pos[vel_body_idx], dtype=np.float32)
         cam_linvel = b_lin + np.cross(b_ang, eye - b_pos)
         cam_angvel = b_ang
     else:

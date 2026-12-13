@@ -34,7 +34,7 @@ std::vector<float> compute_mass_matrix(const JPH::PhysicsSystem& sys,
                                        const ArticulationRuntime& art,
                                        const float* qpos_world);
 
-/// Compute nv generalized forces tau = M(q)*qacc + g(q) at the current World pose (quasi-static / gravity compensation; omits Coriolis C(q,qvel)*qvel).
+/// Compute nv generalized forces tau = M(q)*qacc + C(q,qvel)*qvel + g(q) via full RNEA (fixed-base, floating-base root wrench, 1-DoF and spherical joints).
 std::vector<float> compute_inverse_dynamics(const JPH::PhysicsSystem& sys,
                                             const ArticulationRuntime& art,
                                             const float* qpos,

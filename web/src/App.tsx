@@ -26,6 +26,7 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const lastSliderEditRef = useRef(0);
 
   useEffect(() => {
     if (metadata) {
@@ -34,12 +35,13 @@ export function App() {
   }, [metadata]);
 
   useEffect(() => {
-    if (hudState.ctrl.length > 0) {
+    if (hudState.ctrl.length > 0 && Date.now() - lastSliderEditRef.current > 250) {
       setCtrlValues(hudState.ctrl);
     }
   }, [hudState.ctrl]);
 
   const art0Links = metadata?.bodies.filter((b) => b.art_idx === 0) ?? [];
+  const hasGripperDemo = art0Links.length >= 3 && art0Links.some((b) => b.name.includes("leftfinger"));
   const selectedLink = selectedBodyIdx !== null ? metadata?.bodies[selectedBodyIdx] : undefined;
   const ikLinkIdx =
     selectedLink && selectedLink.art_idx === 0
@@ -55,21 +57,26 @@ export function App() {
       return;
     }
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || typeof MediaRecorder === "undefined") return;
     const stream = canvas.captureStream(60);
-    const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
+    const mimeCandidates = ["video/webm;codecs=vp9", "video/webm", "video/mp4"];
+    const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+    const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+    const actualMime = rec.mimeType || chosenMime || "video/webm";
+    const ext = actualMime.includes("mp4") ? "mp4" : "webm";
     chunksRef.current = [];
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data);
     };
     rec.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: "video/webm" });
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(chunksRef.current, { type: actualMime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `joltsim-studio-${Date.now()}.webm`;
+      a.download = `joltsim-studio-${Date.now()}.${ext}`;
       a.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
     rec.start();
     recorderRef.current = rec;
@@ -84,7 +91,7 @@ export function App() {
         paused={hudState.paused}
         speed={speed}
         isVec={metadata?.is_vec ?? false}
-        canPickDemo={!(metadata?.is_vec ?? false) && (metadata?.nu ?? 0) >= 9}
+        canPickDemo={!(metadata?.is_vec ?? false) && (metadata?.nu ?? 0) >= 9 && hasGripperDemo}
         viewMode={hudState.viewMode}
         recording={recording}
         onPlayPause={() => sendCommand({ cmd: hudState.paused ? "play" : "pause" })}
@@ -159,6 +166,7 @@ export function App() {
           metadata={metadata}
           ctrlValues={ctrlValues}
           onCtrlChange={(idx, val) => {
+            lastSliderEditRef.current = Date.now();
             setCtrlValues((prev) => {
               const next = [...prev];
               next[idx] = val;

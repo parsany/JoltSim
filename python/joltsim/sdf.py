@@ -116,12 +116,14 @@ def load_sdf(path: str | Path, default_kp: float = 100.0, default_kd: float = 10
 
         links: List[BodyDesc] = []
         link_idx_by_name: Dict[str, int] = {}
+        raw_joints = m_elem.findall("joint")
+        fixed_world_root = is_static
         for l_elem in m_elem.findall("link"):
             l_name = l_elem.attrib.get("name", f"link_{len(links)}")
             lp, lq = _parse_pose(l_elem.findtext("pose"))
             bd = BodyDesc()
             bd.name = f"{m_name}/{l_name}"
-            bd.is_static = is_static
+            bd.is_static = is_static and not raw_joints
             bd.pos = (m_pos + _quat_to_mat3(m_quat) @ lp).astype(np.float32).tolist()
             bd.quat = _quat_mul(m_quat, lq).astype(np.float32).tolist()
 
@@ -144,10 +146,14 @@ def load_sdf(path: str | Path, default_kp: float = 100.0, default_kd: float = 10
             links.append(bd)
 
         joints: List[JointDesc] = []
-        for j_elem in m_elem.findall("joint"):
+        for j_elem in raw_joints:
             j_type_str = j_elem.attrib.get("type", "fixed").lower()
             p_name = (j_elem.findtext("parent") or "").strip()
             c_name = (j_elem.findtext("child") or "").strip()
+            if p_name == "world" and c_name in link_idx_by_name and j_type_str == "fixed":
+                fixed_world_root = True
+                links[link_idx_by_name[c_name]].is_static = True
+                continue
             if p_name not in link_idx_by_name or c_name not in link_idx_by_name:
                 continue
             p_idx = link_idx_by_name[p_name]
@@ -195,7 +201,7 @@ def load_sdf(path: str | Path, default_kp: float = 100.0, default_kd: float = 10
             art = ArticulationDesc()
             art.links = links
             art.joints = joints
-            art.fixed_base = is_static
+            art.fixed_base = fixed_world_root
             out.articulations.append(art)
 
     return out

@@ -39,8 +39,13 @@ void WorldContactListener::apply_pair_override(const JPH::Body& inBody1,
     if (pair_overrides_.empty()) {
         return;
     }
-    const uint32_t b1 = static_cast<uint32_t>(inBody1.GetUserData());
-    const uint32_t b2 = static_cast<uint32_t>(inBody2.GetUserData());
+    const uint64_t ud1 = inBody1.GetUserData();
+    const uint64_t ud2 = inBody2.GetUserData();
+    if ((ud1 & kSoftBodyUserDataTag) != 0ULL || (ud2 & kSoftBodyUserDataTag) != 0ULL) {
+        return;
+    }
+    const uint32_t b1 = static_cast<uint32_t>(ud1);
+    const uint32_t b2 = static_cast<uint32_t>(ud2);
     const uint32_t lo = std::min(b1, b2);
     const uint32_t hi = std::max(b1, b2);
     const uint64_t key = (static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi);
@@ -85,15 +90,18 @@ void WorldContactListener::record_contact(const JPH::Body& inBody1,
         return;
     }
 
-    const uint32_t raw_b1 = static_cast<uint32_t>(inBody1.GetUserData());
-    const uint32_t raw_b2 = static_cast<uint32_t>(inBody2.GetUserData());
+    const uint64_t ud1 = inBody1.GetUserData();
+    const uint64_t ud2 = inBody2.GetUserData();
+    const uint32_t raw_b1 = static_cast<uint32_t>(ud1);
+    const uint32_t raw_b2 = static_cast<uint32_t>(ud2);
+    const bool has_soft = ((ud1 & kSoftBodyUserDataTag) != 0ULL) || ((ud2 & kSoftBodyUserDataTag) != 0ULL);
     const bool swapped = (raw_b1 > raw_b2);
 
     ContactEvent& ev = (*buffer_)[slot];
     ev.env_id = env_id_;
     ev.body1 = swapped ? raw_b2 : raw_b1;
     ev.body2 = swapped ? raw_b1 : raw_b2;
-    ev.flags = (persisted ? 1u : 0u) | ((inBody1.IsSensor() || inBody2.IsSensor()) ? 2u : 0u);
+    ev.flags = (persisted ? 1u : 0u) | ((inBody1.IsSensor() || inBody2.IsSensor()) ? 2u : 0u) | (has_soft ? 4u : 0u);
 
     const JPH::RVec3 pos = !inManifold.mRelativeContactPointsOn1.empty()
         ? (swapped ? inManifold.GetWorldSpaceContactPointOn2(0) : inManifold.GetWorldSpaceContactPointOn1(0))
@@ -166,7 +174,13 @@ void cast_ray_batch(const JPH::PhysicsSystem& sys,
             if (lock.Succeeded()) {
                 const JPH::Body& b = lock.GetBody();
                 const JPH::Vec3 n = b.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hit_pos);
-                out.body_idx = static_cast<int32_t>(b.GetUserData());
+                const uint64_t ud = b.GetUserData();
+                if ((ud & WorldContactListener::kSoftBodyUserDataTag) != 0ULL) {
+                    const uint32_t sb_idx = static_cast<uint32_t>(ud & 0x7FFFFFFFULL);
+                    out.body_idx = -2 - static_cast<int32_t>(sb_idx);
+                } else {
+                    out.body_idx = static_cast<int32_t>(ud);
+                }
                 out.fraction = hit.mFraction;
                 out.px = static_cast<float>(hit_pos.GetX());
                 out.py = static_cast<float>(hit_pos.GetY());

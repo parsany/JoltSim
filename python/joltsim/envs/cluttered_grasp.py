@@ -27,9 +27,9 @@ class ClutteredGraspEnv(JoltVectorEnv):
         cfg = joltsim.SolverConfig()
         cfg.num_velocity_steps = 16
         cfg.num_position_steps = 4
-        cfg.max_bodies = 256
-        cfg.max_body_pairs = 4096
-        cfg.max_contact_constraints = 2048
+        cfg.max_bodies = max(256, 32 + int(num_clutter))
+        cfg.max_body_pairs = max(4096, 64 * int(num_clutter))
+        cfg.max_contact_constraints = max(2048, 32 * int(num_clutter))
 
         vw = joltsim.VecWorld(num_envs=num_envs, num_threads=num_threads, config=cfg)
         vw.add_ground_plane(z=0.0, friction=0.8)

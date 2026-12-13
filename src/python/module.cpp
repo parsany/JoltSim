@@ -86,24 +86,46 @@ nb::object get_rayhit_dtype() {
     return np.attr("dtype")(d);
 }
 
-nb::object make_contact_view(nb::handle owner, nb::handle contact_dtype, const joltsim::ContactEvent* ptr, size_t count) {
-    auto u8 = ByteArray1D(const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)), {count * sizeof(joltsim::ContactEvent)});
-    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
+template <typename T, std::size_t Align>
+nb::capsule make_shared_capsule(const std::shared_ptr<joltsim::AlignedBuffer<T, Align>>& buf) {
+    auto* holder = new std::shared_ptr<joltsim::AlignedBuffer<T, Align>>(buf);
+    return nb::capsule(holder, [](void* p) noexcept {
+        delete static_cast<std::shared_ptr<joltsim::AlignedBuffer<T, Align>>*>(p);
+    });
+}
+
+nb::object make_contact_view(
+    const std::shared_ptr<joltsim::AlignedBuffer<joltsim::ContactEvent, 64>>& buf,
+    nb::handle contact_dtype,
+    size_t count) {
+    nb::capsule owner = make_shared_capsule(buf);
+    const uint8_t* ptr = reinterpret_cast<const uint8_t*>(buf ? buf->data() : nullptr);
+    auto u8 = ByteArray1D(const_cast<uint8_t*>(ptr), {count * sizeof(joltsim::ContactEvent)}, owner);
+    nb::object py_u8 = nb::cast(u8);
     return py_u8.attr("view")(contact_dtype).attr("reshape")(nb::make_tuple(count));
 }
 
-nb::object make_rayhit_view_1d(nb::handle owner, nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t count) {
-    auto u8 = ByteArray1D(const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)), {count * sizeof(joltsim::RayHit)});
-    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
-    return py_u8.attr("view")(rayhit_dtype).attr("reshape")(nb::make_tuple(count));
+nb::object make_rayhit_copy_1d(nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t count) {
+    nb::module_ np = nb::module_::import_("numpy");
+    nb::object arr = np.attr("empty")(count, rayhit_dtype);
+    if (count > 0 && ptr != nullptr) {
+        auto dst = nb::cast<nb::ndarray<nb::numpy, uint8_t, nb::ndim<1>, nb::c_contig>>(
+            arr.attr("view")(np.attr("uint8")));
+        std::memcpy(dst.data(), ptr, count * sizeof(joltsim::RayHit));
+    }
+    return arr;
 }
 
-nb::object make_rayhit_view_2d(nb::handle owner, nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t n_envs, size_t n_rays) {
-    auto u8 = ByteArray1D(
-        const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(ptr)),
-        {n_envs * n_rays * sizeof(joltsim::RayHit)});
-    nb::object py_u8 = nb::cast(u8, nb::rv_policy::reference_internal, owner);
-    return py_u8.attr("view")(rayhit_dtype).attr("reshape")(nb::make_tuple(n_envs, n_rays));
+nb::object make_rayhit_copy_2d(nb::handle rayhit_dtype, const joltsim::RayHit* ptr, size_t n_envs, size_t n_rays) {
+    nb::module_ np = nb::module_::import_("numpy");
+    nb::object arr = np.attr("empty")(nb::make_tuple(n_envs, n_rays), rayhit_dtype);
+    const size_t total = n_envs * n_rays;
+    if (total > 0 && ptr != nullptr) {
+        auto dst = nb::cast<nb::ndarray<nb::numpy, uint8_t, nb::ndim<1>, nb::c_contig>>(
+            arr.attr("reshape")(nb::make_tuple(-1)).attr("view")(np.attr("uint8")));
+        std::memcpy(dst.data(), ptr, total * sizeof(joltsim::RayHit));
+    }
+    return arr;
 }
 
 } // namespace
@@ -399,12 +421,14 @@ NB_MODULE(_core, m) {
         .def("add_articulation", &joltsim::World::add_articulation, nb::arg("desc"))
         .def("add_soft_body", &joltsim::World::add_soft_body, nb::arg("desc"))
         .def("soft_body_vertices", [](joltsim::World& w, uint32_t sb_idx) {
-            return FloatArray2D(w.soft_body_vertices_data(sb_idx), {w.soft_body_vertex_count(sb_idx), 3});
-        }, nb::arg("sb_idx"), nb::rv_policy::reference_internal)
+            const auto& shared = w.soft_body_vertices_shared(sb_idx);
+            return FloatArray2D(shared->data(), {w.soft_body_vertex_count(sb_idx), 3}, make_shared_capsule(shared));
+        }, nb::arg("sb_idx"))
         .def("soft_body_faces", [](const joltsim::World& w, uint32_t sb_idx) {
+            const auto& shared = w.soft_body_faces_shared(sb_idx);
             return nb::ndarray<nb::numpy, const uint32_t, nb::ndim<2>, nb::c_contig>(
-                w.soft_body_faces_data(sb_idx), {w.soft_body_face_count(sb_idx), 3});
-        }, nb::arg("sb_idx"), nb::rv_policy::reference_internal)
+                shared->data(), {w.soft_body_face_count(sb_idx), 3}, make_shared_capsule(shared));
+        }, nb::arg("sb_idx"))
         .def("set_soft_body_vertex_inv_mass", &joltsim::World::set_soft_body_vertex_inv_mass,
              nb::arg("sb_idx"), nb::arg("vert_idx"), nb::arg("inv_mass"))
         .def("set_soft_body_pressure", &joltsim::World::set_soft_body_pressure,
@@ -423,11 +447,17 @@ NB_MODULE(_core, m) {
             w.set_body_pose(body_idx, pos.data(), quat.data());
         }, nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat") = std::array<float, 4>{0, 0, 0, 1})
         .def("save_state", [](const joltsim::World& w) {
-            std::string s = w.save_state();
+            std::string s;
+            {
+                nb::gil_scoped_release release;
+                s = w.save_state();
+            }
             return nb::bytes(s.data(), s.size());
         })
         .def("load_state", [](joltsim::World& w, nb::bytes data) {
-            w.load_state(std::string(data.c_str(), data.size()));
+            std::string buf(data.c_str(), data.size());
+            nb::gil_scoped_release release;
+            w.load_state(buf);
         }, nb::arg("data"))
         .def("get_scene_metadata", [](const joltsim::World& w) {
             return scene_metadata_to_dict(w.scene_bodies(), w.scene_joints(), w.scene_soft_bodies(), w.sites());
@@ -436,6 +466,8 @@ NB_MODULE(_core, m) {
         .def("joint_id", &joltsim::World::joint_id, nb::arg("name"))
         .def("site_id", &joltsim::World::site_id, nb::arg("name"))
         .def("add_site", &joltsim::World::add_site, nb::arg("desc"))
+        .def("add_articulation_site", &joltsim::World::add_articulation_site, nb::arg("art_idx"), nb::arg("desc"))
+        .def("site_body_idx", &joltsim::World::site_body_idx, nb::arg("site_idx"))
         .def("get_site_pose", [](const joltsim::World& w, uint32_t site_idx) {
             auto [p, q] = w.get_site_pose(site_idx);
             nb::module_ np = nb::module_::import_("numpy");
@@ -527,14 +559,14 @@ NB_MODULE(_core, m) {
                                               ConstFloatArray1D qpos,
                                               ConstFloatArray1D qvel,
                                               ConstFloatArray1D qacc) {
-            std::vector<float> M = w.calculate_mass_matrix(art_idx);
-            const size_t nv = static_cast<size_t>(std::sqrt(static_cast<double>(M.size())));
-            if (qvel.shape(0) < nv || qacc.shape(0) < nv) {
-                throw std::invalid_argument("qvel and qacc must have length >= nv");
+            const size_t nq = w.articulation_nq(art_idx);
+            const size_t nv = w.articulation_nv(art_idx);
+            if (qpos.shape(0) < nq || qvel.shape(0) < nv || qacc.shape(0) < nv) {
+                throw std::invalid_argument("qpos must have length >= nq and qvel/qacc must have length >= nv");
             }
             return w.calculate_inverse_dynamics(art_idx, qpos.data(), qvel.data(), qacc.data());
         }, nb::arg("art_idx"), nb::arg("qpos"), nb::arg("qvel"), nb::arg("qacc"),
-        "Compute M(q)*qacc + g(q) at the current World pose (quasi-static; omits Coriolis C(q,qvel)*qvel).")
+        "Compute full RNEA inverse dynamics tau = M(q)*qacc + C(q,qvel)*qvel + g(q).")
         .def("get_joint_ft_sensor", [](const joltsim::World& w, uint32_t art_idx) {
             std::vector<float> ft = w.get_joint_ft_sensor(art_idx);
             nb::module_ np = nb::module_::import_("numpy");
@@ -562,7 +594,7 @@ NB_MODULE(_core, m) {
                 nb::gil_scoped_release release;
                 ptr = w.raycast_batch(starts.data(), directions.data(), m_rays, max_dist);
             }
-            return make_rayhit_view_1d(self, rayhit_dtype, ptr, m_rays);
+            return make_rayhit_copy_1d(rayhit_dtype, ptr, m_rays);
         }, nb::arg("starts"), nb::arg("directions"), nb::arg("max_dist") = 10.0f)
         .def("calculate_ik", [](const joltsim::World& w,
                                 uint32_t art_idx,
@@ -573,6 +605,9 @@ NB_MODULE(_core, m) {
                                 int max_iters,
                                 float tol,
                                 float damping) {
+            if (q_init && q_init->shape(0) < w.articulation_nq(art_idx)) {
+                throw std::invalid_argument("q_init must have length >= articulation nq");
+            }
             const float* tq_ptr = target_quat ? target_quat->data() : nullptr;
             const float* qi_ptr = q_init ? q_init->data() : nullptr;
             std::vector<float> res = w.calculate_ik(
@@ -581,10 +616,11 @@ NB_MODULE(_core, m) {
         }, nb::arg("art_idx"), nb::arg("link_idx"), nb::arg("target_pos"),
            nb::arg("target_quat") = nb::none(), nb::arg("q_init") = nb::none(),
            nb::arg("max_iters") = 64, nb::arg("tol") = 1e-4f, nb::arg("damping") = 0.05f)
+        .def("articulation_nq", &joltsim::World::articulation_nq, nb::arg("art_idx"))
+        .def("articulation_nv", &joltsim::World::articulation_nv, nb::arg("art_idx"))
         .def_prop_ro("contact_count", &joltsim::World::contact_count)
-        .def_prop_ro("contacts", [contact_dtype](nb::handle self) {
-            const auto& w = nb::cast<const joltsim::World&>(self);
-            return make_contact_view(self, contact_dtype, w.contacts_data(), w.contact_count());
+        .def_prop_ro("contacts", [contact_dtype](const joltsim::World& w) {
+            return make_contact_view(w.contacts_shared(), contact_dtype, w.contact_count());
         })
         .def_prop_ro("num_bodies", &joltsim::World::num_bodies)
         .def_prop_ro("num_articulations", &joltsim::World::num_articulations)
@@ -593,32 +629,32 @@ NB_MODULE(_core, m) {
         .def_prop_ro("nu", &joltsim::World::nu)
         .def_prop_ro("num_joints", &joltsim::World::num_joints)
         .def_prop_ro("qpos", [](joltsim::World& w) {
-            return FloatArray1D(w.qpos_data(), {w.nq()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray1D(w.qpos_data(), {w.nq()}, make_shared_capsule(w.qpos_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("qvel", [](joltsim::World& w) {
-            return FloatArray1D(w.qvel_data(), {w.nv()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray1D(w.qvel_data(), {w.nv()}, make_shared_capsule(w.qvel_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("ctrl", [](joltsim::World& w) {
-            return FloatArray1D(w.ctrl_data(), {w.nu()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray1D(w.ctrl_data(), {w.nu()}, make_shared_capsule(w.ctrl_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("qfrc_motor", [](joltsim::World& w) {
-            return FloatArray1D(w.qfrc_data(), {w.nu()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray1D(w.qfrc_data(), {w.nu()}, make_shared_capsule(w.qfrc_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("joint_error", [](joltsim::World& w) {
-            return FloatArray1D(w.joint_error_data(), {w.num_joints()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray1D(w.joint_error_data(), {w.num_joints()}, make_shared_capsule(w.joint_error_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_pos", [](joltsim::World& w) {
-            return FloatArray2D(w.body_pos_data(), {w.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(w.body_pos_data(), {w.num_bodies(), 3}, make_shared_capsule(w.body_pos_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_quat", [](joltsim::World& w) {
-            return FloatArray2D(w.body_quat_data(), {w.num_bodies(), 4});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(w.body_quat_data(), {w.num_bodies(), 4}, make_shared_capsule(w.body_quat_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_linvel", [](joltsim::World& w) {
-            return FloatArray2D(w.body_linvel_data(), {w.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(w.body_linvel_data(), {w.num_bodies(), 3}, make_shared_capsule(w.body_linvel_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_angvel", [](joltsim::World& w) {
-            return FloatArray2D(w.body_angvel_data(), {w.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal);
+            return FloatArray2D(w.body_angvel_data(), {w.num_bodies(), 3}, make_shared_capsule(w.body_angvel_shared()));
+        }, nb::rv_policy::automatic);
 
     nb::class_<joltsim::VecWorld>(m, "VecWorld")
         .def(nb::init<uint32_t, uint32_t, const joltsim::SolverConfig&>(),
@@ -632,9 +668,12 @@ NB_MODULE(_core, m) {
         .def("optimize_broadphase", &joltsim::VecWorld::optimize_broadphase)
         .def("step", &joltsim::VecWorld::step, nb::arg("dt"), nb::arg("substeps") = 1,
              nb::call_guard<nb::gil_scoped_release>())
-        .def("reset_all", &joltsim::VecWorld::reset_all)
+        .def("reset_all", &joltsim::VecWorld::reset_all, nb::call_guard<nb::gil_scoped_release>())
         .def("reset_envs", [](joltsim::VecWorld& vw, UIntArray1D env_ids) {
-            vw.reset_envs(env_ids.data(), static_cast<uint32_t>(env_ids.shape(0)));
+            const uint32_t cnt = static_cast<uint32_t>(env_ids.shape(0));
+            std::vector<uint32_t> ids(env_ids.data(), env_ids.data() + cnt);
+            nb::gil_scoped_release release;
+            vw.reset_envs(ids.data(), cnt);
         }, nb::arg("env_ids"))
         .def("set_articulation_motor_config", &joltsim::VecWorld::set_articulation_motor_config,
              nb::arg("art_idx"), nb::arg("joint_idx"), nb::arg("motor"))
@@ -648,7 +687,11 @@ NB_MODULE(_core, m) {
             vw.set_body_poses(env_ids.data(), cnt, body_idx, pos_2d.data(), quat_2d.data());
         }, nb::arg("env_ids"), nb::arg("body_idx"), nb::arg("pos"), nb::arg("quat"))
         .def("save_state", [](const joltsim::VecWorld& vw) {
-            std::vector<std::string> raw = vw.save_state();
+            std::vector<std::string> raw;
+            {
+                nb::gil_scoped_release release;
+                raw = vw.save_state();
+            }
             nb::list out;
             for (const auto& s : raw) {
                 out.append(nb::bytes(s.data(), s.size()));
@@ -662,6 +705,7 @@ NB_MODULE(_core, m) {
                 nb::bytes b = nb::cast<nb::bytes>(item);
                 raw.emplace_back(b.c_str(), b.size());
             }
+            nb::gil_scoped_release release;
             vw.load_state(raw);
         }, nb::arg("states"))
         .def("get_scene_metadata", [](const joltsim::VecWorld& vw) {
@@ -671,6 +715,8 @@ NB_MODULE(_core, m) {
         .def("joint_id", &joltsim::VecWorld::joint_id, nb::arg("name"))
         .def("site_id", &joltsim::VecWorld::site_id, nb::arg("name"))
         .def("add_site", &joltsim::VecWorld::add_site, nb::arg("desc"))
+        .def("add_articulation_site", &joltsim::VecWorld::add_articulation_site, nb::arg("art_idx"), nb::arg("desc"))
+        .def("site_body_idx", &joltsim::VecWorld::site_body_idx, nb::arg("site_idx"))
         .def("get_site_pose", [](const joltsim::VecWorld& vw, uint32_t env_idx, uint32_t site_idx) {
             auto [p, q] = vw.get_site_pose(env_idx, site_idx);
             nb::module_ np = nb::module_::import_("numpy");
@@ -765,7 +811,7 @@ NB_MODULE(_core, m) {
             } else {
                 throw std::invalid_argument("starts and directions must be 2D (M, 3) or 3D (N, M, 3)");
             }
-            return make_rayhit_view_2d(self, rayhit_dtype, ptr, vw.num_envs(), m_rays);
+            return make_rayhit_copy_2d(rayhit_dtype, ptr, vw.num_envs(), m_rays);
         }, nb::arg("starts"), nb::arg("directions"), nb::arg("max_dist") = 10.0f)
         .def("calculate_ik", [](const joltsim::VecWorld& vw,
                                 uint32_t env_idx,
@@ -777,6 +823,9 @@ NB_MODULE(_core, m) {
                                 int max_iters,
                                 float tol,
                                 float damping) {
+            if (q_init && q_init->shape(0) < vw.articulation_nq(art_idx)) {
+                throw std::invalid_argument("q_init must have length >= articulation nq");
+            }
             const float* tq_ptr = target_quat ? target_quat->data() : nullptr;
             const float* qi_ptr = q_init ? q_init->data() : nullptr;
             return vw.calculate_ik(
@@ -784,13 +833,14 @@ NB_MODULE(_core, m) {
         }, nb::arg("env_idx"), nb::arg("art_idx"), nb::arg("link_idx"), nb::arg("target_pos"),
            nb::arg("target_quat") = nb::none(), nb::arg("q_init") = nb::none(),
            nb::arg("max_iters") = 64, nb::arg("tol") = 1e-4f, nb::arg("damping") = 0.05f)
+        .def("articulation_nq", &joltsim::VecWorld::articulation_nq, nb::arg("art_idx"))
+        .def("articulation_nv", &joltsim::VecWorld::articulation_nv, nb::arg("art_idx"))
         .def_prop_ro("total_contact_count", &joltsim::VecWorld::total_contact_count)
         .def_prop_ro("contact_counts", [](joltsim::VecWorld& vw) {
-            return UIntOutArray1D(const_cast<uint32_t*>(vw.contact_counts_data()), {vw.num_envs()});
-        }, nb::rv_policy::reference_internal)
-        .def_prop_ro("contacts", [contact_dtype](nb::handle self) {
-            const auto& vw = nb::cast<const joltsim::VecWorld&>(self);
-            return make_contact_view(self, contact_dtype, vw.contacts_data(), vw.total_contact_count());
+            return UIntOutArray1D(const_cast<uint32_t*>(vw.contact_counts_data()), {vw.num_envs()}, make_shared_capsule(vw.contact_counts_shared()));
+        }, nb::rv_policy::automatic)
+        .def_prop_ro("contacts", [contact_dtype](const joltsim::VecWorld& vw) {
+            return make_contact_view(vw.contacts_shared(), contact_dtype, vw.total_contact_count());
         })
         .def_prop_ro("num_envs", &joltsim::VecWorld::num_envs)
         .def_prop_ro("num_threads", &joltsim::VecWorld::num_threads)
@@ -800,30 +850,30 @@ NB_MODULE(_core, m) {
         .def_prop_ro("nu", &joltsim::VecWorld::nu)
         .def_prop_ro("num_joints", &joltsim::VecWorld::num_joints)
         .def_prop_ro("qpos", [](joltsim::VecWorld& vw) {
-            return FloatArray2D(vw.qpos_data(), {vw.num_envs(), vw.nq()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(vw.qpos_data(), {vw.num_envs(), vw.nq()}, make_shared_capsule(vw.qpos_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("qvel", [](joltsim::VecWorld& vw) {
-            return FloatArray2D(vw.qvel_data(), {vw.num_envs(), vw.nv()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(vw.qvel_data(), {vw.num_envs(), vw.nv()}, make_shared_capsule(vw.qvel_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("ctrl", [](joltsim::VecWorld& vw) {
-            return FloatArray2D(vw.ctrl_data(), {vw.num_envs(), vw.nu()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(vw.ctrl_data(), {vw.num_envs(), vw.nu()}, make_shared_capsule(vw.ctrl_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("qfrc_motor", [](joltsim::VecWorld& vw) {
-            return FloatArray2D(vw.qfrc_data(), {vw.num_envs(), vw.nu()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(vw.qfrc_data(), {vw.num_envs(), vw.nu()}, make_shared_capsule(vw.qfrc_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("joint_error", [](joltsim::VecWorld& vw) {
-            return FloatArray2D(vw.joint_error_data(), {vw.num_envs(), vw.num_joints()});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray2D(vw.joint_error_data(), {vw.num_envs(), vw.num_joints()}, make_shared_capsule(vw.joint_error_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_pos", [](joltsim::VecWorld& vw) {
-            return FloatArray3D(vw.body_pos_data(), {vw.num_envs(), vw.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray3D(vw.body_pos_data(), {vw.num_envs(), vw.num_bodies(), 3}, make_shared_capsule(vw.body_pos_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_quat", [](joltsim::VecWorld& vw) {
-            return FloatArray3D(vw.body_quat_data(), {vw.num_envs(), vw.num_bodies(), 4});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray3D(vw.body_quat_data(), {vw.num_envs(), vw.num_bodies(), 4}, make_shared_capsule(vw.body_quat_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_linvel", [](joltsim::VecWorld& vw) {
-            return FloatArray3D(vw.body_linvel_data(), {vw.num_envs(), vw.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal)
+            return FloatArray3D(vw.body_linvel_data(), {vw.num_envs(), vw.num_bodies(), 3}, make_shared_capsule(vw.body_linvel_shared()));
+        }, nb::rv_policy::automatic)
         .def_prop_ro("body_angvel", [](joltsim::VecWorld& vw) {
-            return FloatArray3D(vw.body_angvel_data(), {vw.num_envs(), vw.num_bodies(), 3});
-        }, nb::rv_policy::reference_internal);
+            return FloatArray3D(vw.body_angvel_data(), {vw.num_envs(), vw.num_bodies(), 3}, make_shared_capsule(vw.body_angvel_shared()));
+        }, nb::rv_policy::automatic);
 }

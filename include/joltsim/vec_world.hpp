@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -91,6 +92,8 @@ public:
     uint32_t num_envs() const { return num_envs_; }
     uint32_t num_threads() const { return num_threads_; }
     uint32_t num_bodies() const { return nb_; }
+    uint32_t articulation_nq(uint32_t art_idx) const { return worlds_[0]->articulation_nq(art_idx); }
+    uint32_t articulation_nv(uint32_t art_idx) const { return worlds_[0]->articulation_nv(art_idx); }
     uint32_t nq() const { return nq_; }
     uint32_t nv() const { return nv_; }
     uint32_t nu() const { return nu_; }
@@ -105,6 +108,8 @@ public:
     int32_t joint_id(const std::string& name) const { return worlds_[0]->joint_id(name); }
     int32_t site_id(const std::string& name) const { return worlds_[0]->site_id(name); }
     uint32_t add_site(const SiteDesc& desc);
+    uint32_t add_articulation_site(uint32_t art_idx, SiteDesc desc);
+    uint32_t site_body_idx(uint32_t site_idx) const { return worlds_[0]->site_body_idx(site_idx); }
     std::pair<std::array<float, 3>, std::array<float, 4>> get_site_pose(uint32_t env_idx, uint32_t site_idx) const;
     std::pair<std::array<float, 3>, std::array<float, 3>> get_aabb(uint32_t env_idx, uint32_t body_idx) const;
 
@@ -126,6 +131,18 @@ public:
     float* body_quat_data() { return body_quat_.data(); }
     float* body_linvel_data() { return body_linvel_.data(); }
     float* body_angvel_data() { return body_angvel_.data(); }
+
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qpos_shared() const { return qpos_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qvel_shared() const { return qvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& ctrl_shared() const { return ctrl_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& qfrc_shared() const { return qfrc_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& joint_error_shared() const { return joint_error_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_pos_shared() const { return body_pos_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_quat_shared() const { return body_quat_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_linvel_shared() const { return body_linvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<float, 64>>& body_angvel_shared() const { return body_angvel_.shared(); }
+    const std::shared_ptr<AlignedBuffer<ContactEvent, 64>>& contacts_shared() const { return contacts_.shared(); }
+    const std::shared_ptr<AlignedBuffer<uint32_t, 64>>& contact_counts_shared() const { return contact_counts_.shared(); }
 
 private:
     enum class WorkMode : uint8_t { Step, Raycast };
@@ -162,6 +179,7 @@ private:
     float step_dt_ = 1.0f / 60.0f;
     int step_substeps_ = 1;
     uint32_t step_error_mask_ = 0;
+    std::exception_ptr worker_exception_ = nullptr;
 
     // Raycast task parameters
     const float* ray_starts_ = nullptr;
@@ -170,18 +188,18 @@ private:
     float ray_max_dist_ = 10.0f;
     bool ray_per_env_ = false;
 
-    AlignedBuffer<float, 64> qpos_;
-    AlignedBuffer<float, 64> qvel_;
-    AlignedBuffer<float, 64> ctrl_;
-    AlignedBuffer<float, 64> qfrc_;
-    AlignedBuffer<float, 64> joint_error_;
-    AlignedBuffer<float, 64> body_pos_;
-    AlignedBuffer<float, 64> body_quat_;
-    AlignedBuffer<float, 64> body_linvel_;
-    AlignedBuffer<float, 64> body_angvel_;
+    SharedBuffer<float, 64> qpos_;
+    SharedBuffer<float, 64> qvel_;
+    SharedBuffer<float, 64> ctrl_;
+    SharedBuffer<float, 64> qfrc_;
+    SharedBuffer<float, 64> joint_error_;
+    SharedBuffer<float, 64> body_pos_;
+    SharedBuffer<float, 64> body_quat_;
+    SharedBuffer<float, 64> body_linvel_;
+    SharedBuffer<float, 64> body_angvel_;
 
-    AlignedBuffer<ContactEvent, 64> contacts_;
-    AlignedBuffer<uint32_t, 64> contact_counts_;
+    SharedBuffer<ContactEvent, 64> contacts_;
+    SharedBuffer<uint32_t, 64> contact_counts_;
     AlignedBuffer<RayHit, 32> ray_hits_;
 };
 

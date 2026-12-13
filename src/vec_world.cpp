@@ -37,8 +37,23 @@ VecWorld::VecWorld(uint32_t num_envs, uint32_t num_threads, const SolverConfig& 
 
     if (num_threads_ > 1) {
         workers_.reserve(num_threads_);
-        for (uint32_t w = 0; w < num_threads_; ++w) {
-            workers_.emplace_back(&VecWorld::worker_loop, this, w);
+        try {
+            for (uint32_t w = 0; w < num_threads_; ++w) {
+                workers_.emplace_back(&VecWorld::worker_loop, this, w);
+            }
+        } catch (...) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                stop_workers_ = true;
+                ++step_generation_;
+            }
+            cv_work_.notify_all();
+            for (auto& t : workers_) {
+                if (t.joinable()) {
+                    t.join();
+                }
+            }
+            throw;
         }
     }
 }
@@ -91,6 +106,14 @@ void VecWorld::set_gravity(float x, float y, float z) {
 }
 
 void VecWorld::set_solver_config(const SolverConfig& cfg) {
+    if (cfg.max_contacts != max_contacts_per_env_) {
+        if (!contacts_.allocate(static_cast<size_t>(num_envs_) * cfg.max_contacts)) {
+            throw std::bad_alloc();
+        }
+        max_contacts_per_env_ = cfg.max_contacts;
+        total_contacts_ = 0;
+        contact_counts_.zero();
+    }
     for (auto& w : worlds_) {
         w->set_solver_config(cfg);
     }
@@ -116,7 +139,7 @@ void VecWorld::set_body_poses(const uint32_t* env_ids,
     for (uint32_t k = 0; k < count; ++k) {
         const uint32_t env = env_ids[k];
         if (env >= num_envs_) {
-            continue;
+            throw std::out_of_range("env_idx out of range in set_body_poses");
         }
         worlds_[env]->set_body_pose(body_idx, pos_2d + k * 3, quat_2d + k * 4);
         gather_world_state(env);
@@ -173,7 +196,10 @@ void VecWorld::gather_world_state(uint32_t env_idx) {
 void VecWorld::gather_contacts() {
     uint32_t total = 0;
     for (uint32_t i = 0; i < num_envs_; ++i) {
-        const uint32_t c = worlds_[i]->contact_count();
+        const uint32_t avail = total < contacts_.size()
+            ? static_cast<uint32_t>(contacts_.size() - total)
+            : 0u;
+        const uint32_t c = std::min(worlds_[i]->contact_count(), avail);
         contact_counts_[i] = c;
         if (c > 0) {
             std::memcpy(contacts_.data() + total, worlds_[i]->contacts_data(), c * sizeof(ContactEvent));
@@ -215,31 +241,39 @@ void VecWorld::worker_loop(uint32_t worker_idx) {
         uint32_t local_err = 0;
         const uint32_t start = (num_envs_ * worker_idx) / num_threads_;
         const uint32_t end = (num_envs_ * (worker_idx + 1)) / num_threads_;
+        std::exception_ptr local_exc;
 
-        if (mode == WorkMode::Step) {
-            for (uint32_t env = start; env < end; ++env) {
-                if (nu_ > 0) {
-                    std::memcpy(
-                        worlds_[env]->ctrl_data(),
-                        ctrl_.data() + static_cast<size_t>(env) * nu_,
-                        nu_ * sizeof(float));
+        try {
+            if (mode == WorkMode::Step) {
+                for (uint32_t env = start; env < end; ++env) {
+                    if (nu_ > 0) {
+                        std::memcpy(
+                            worlds_[env]->ctrl_data(),
+                            ctrl_.data() + static_cast<size_t>(env) * nu_,
+                            nu_ * sizeof(float));
+                    }
+                    local_err |= worlds_[env]->step_with(
+                        dt, substeps, worker_allocators_[worker_idx].get(), worker_job_systems_[worker_idx].get());
+                    gather_world_state(env);
                 }
-                local_err |= worlds_[env]->step_with(
-                    dt, substeps, worker_allocators_[worker_idx].get(), worker_job_systems_[worker_idx].get());
-                gather_world_state(env);
+            } else {
+                for (uint32_t env = start; env < end; ++env) {
+                    const float* s_ptr = r_per_env ? (r_starts + static_cast<size_t>(env) * r_count * 3) : r_starts;
+                    const float* d_ptr = r_per_env ? (r_dirs + static_cast<size_t>(env) * r_count * 3) : r_dirs;
+                    RayHit* out_ptr = ray_hits_.data() + static_cast<size_t>(env) * r_count;
+                    worlds_[env]->raycast_batch_into(s_ptr, d_ptr, r_count, r_max_dist, out_ptr);
+                }
             }
-        } else {
-            for (uint32_t env = start; env < end; ++env) {
-                const float* s_ptr = r_per_env ? (r_starts + static_cast<size_t>(env) * r_count * 3) : r_starts;
-                const float* d_ptr = r_per_env ? (r_dirs + static_cast<size_t>(env) * r_count * 3) : r_dirs;
-                RayHit* out_ptr = ray_hits_.data() + static_cast<size_t>(env) * r_count;
-                worlds_[env]->raycast_batch_into(s_ptr, d_ptr, r_count, r_max_dist, out_ptr);
-            }
+        } catch (...) {
+            local_exc = std::current_exception();
         }
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
             step_error_mask_ |= local_err;
+            if (local_exc && !worker_exception_) {
+                worker_exception_ = local_exc;
+            }
             if (--active_workers_ == 0) {
                 cv_done_.notify_one();
             }
@@ -268,6 +302,7 @@ uint32_t VecWorld::step(float dt, int substeps) {
             step_dt_ = dt;
             step_substeps_ = substeps;
             step_error_mask_ = 0;
+            worker_exception_ = nullptr;
             active_workers_ = num_threads_;
             ++step_generation_;
         }
@@ -275,6 +310,11 @@ uint32_t VecWorld::step(float dt, int substeps) {
 
         std::unique_lock<std::mutex> lock(mutex_);
         cv_done_.wait(lock, [&]() { return active_workers_ == 0; });
+        std::exception_ptr exc = worker_exception_;
+        worker_exception_ = nullptr;
+        if (exc) {
+            std::rethrow_exception(exc);
+        }
         err = step_error_mask_;
     }
 
@@ -314,6 +354,7 @@ RayHit* VecWorld::raycast_batch(const float* starts,
             ray_max_dist_ = max_dist;
             ray_per_env_ = per_env_rays;
             step_error_mask_ = 0;
+            worker_exception_ = nullptr;
             active_workers_ = num_threads_;
             ++step_generation_;
         }
@@ -321,6 +362,11 @@ RayHit* VecWorld::raycast_batch(const float* starts,
 
         std::unique_lock<std::mutex> lock(mutex_);
         cv_done_.wait(lock, [&]() { return active_workers_ == 0; });
+        std::exception_ptr exc = worker_exception_;
+        worker_exception_ = nullptr;
+        if (exc) {
+            std::rethrow_exception(exc);
+        }
     }
     return ray_hits_.data();
 }
@@ -345,6 +391,12 @@ std::vector<std::string> VecWorld::save_state() const {
     std::vector<std::string> out;
     out.reserve(num_envs_);
     for (uint32_t i = 0; i < num_envs_; ++i) {
+        if (nu_ > 0) {
+            std::memcpy(
+                worlds_[i]->ctrl_data(),
+                ctrl_.data() + static_cast<size_t>(i) * nu_,
+                nu_ * sizeof(float));
+        }
         out.push_back(worlds_[i]->save_state());
     }
     return out;
@@ -353,6 +405,10 @@ std::vector<std::string> VecWorld::save_state() const {
 void VecWorld::load_state(const std::vector<std::string>& states) {
     if (states.size() != num_envs_) {
         throw std::invalid_argument("states length must match num_envs");
+    }
+    // Validate all snapshots before mutating any environment so partial corruptions stay atomic.
+    for (uint32_t i = 0; i < num_envs_; ++i) {
+        worlds_[i]->validate_state(states[i]);
     }
     for (uint32_t i = 0; i < num_envs_; ++i) {
         worlds_[i]->load_state(states[i]);
@@ -376,10 +432,12 @@ void VecWorld::reset_all() {
 
 void VecWorld::reset_envs(const uint32_t* env_ids, uint32_t count) {
     for (uint32_t k = 0; k < count; ++k) {
-        const uint32_t env = env_ids[k];
-        if (env >= num_envs_) {
-            continue;
+        if (env_ids[k] >= num_envs_) {
+            throw std::out_of_range("env_idx out of range in reset_envs");
         }
+    }
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t env = env_ids[k];
         if (nu_ > 0) {
             std::memset(ctrl_.data() + static_cast<size_t>(env) * nu_, 0, nu_ * sizeof(float));
             std::memset(qfrc_.data() + static_cast<size_t>(env) * nu_, 0, nu_ * sizeof(float));
@@ -444,6 +502,14 @@ uint32_t VecWorld::add_site(const SiteDesc& desc) {
     return idx;
 }
 
+uint32_t VecWorld::add_articulation_site(uint32_t art_idx, SiteDesc desc) {
+    uint32_t idx = 0;
+    for (auto& w : worlds_) {
+        idx = w->add_articulation_site(art_idx, desc);
+    }
+    return idx;
+}
+
 std::pair<std::array<float, 3>, std::array<float, 4>> VecWorld::get_site_pose(uint32_t env_idx, uint32_t site_idx) const {
     if (env_idx >= num_envs_) {
         throw std::out_of_range("env_idx out of range");
@@ -459,8 +525,14 @@ std::pair<std::array<float, 3>, std::array<float, 3>> VecWorld::get_aabb(uint32_
 }
 
 void VecWorld::save_keyframe(const std::string& name) {
-    for (auto& w : worlds_) {
-        w->save_keyframe(name);
+    for (uint32_t i = 0; i < num_envs_; ++i) {
+        if (nu_ > 0) {
+            std::memcpy(
+                worlds_[i]->ctrl_data(),
+                ctrl_.data() + static_cast<size_t>(i) * nu_,
+                nu_ * sizeof(float));
+        }
+        worlds_[i]->save_keyframe(name);
     }
 }
 
@@ -469,6 +541,12 @@ void VecWorld::load_keyframe(const std::string& name) {
         w->load_keyframe(name);
     }
     for (uint32_t env = 0; env < num_envs_; ++env) {
+        if (nu_ > 0) {
+            std::memcpy(
+                ctrl_.data() + static_cast<size_t>(env) * nu_,
+                worlds_[env]->ctrl_data(),
+                nu_ * sizeof(float));
+        }
         gather_world_state(env);
     }
     gather_contacts();

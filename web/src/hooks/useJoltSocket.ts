@@ -66,7 +66,12 @@ export function useJoltSocket() {
           return;
         }
         if (ev.data instanceof ArrayBuffer) {
-          const frame = parseBinaryFrame(ev.data);
+          let frame: SimFrame | null = null;
+          try {
+            frame = parseBinaryFrame(ev.data);
+          } catch {
+            return;
+          }
           if (frame) {
             latestFrameRef.current = frame;
             if (frame.frameId % 4 === 0) {
