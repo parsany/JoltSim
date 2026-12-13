@@ -4,11 +4,13 @@ import {
   Download,
   Grid2x2,
   Hand,
+  Moon,
   Pause,
   Play,
   RotateCcw,
   Save,
   SkipForward,
+  Sun,
   Video,
 } from "lucide-react";
 import { CameraPreset } from "./Viewport3D";
@@ -32,11 +34,13 @@ interface TransportBarProps {
   onToggleViewMode: () => void;
   onPreset: (p: CameraPreset) => void;
   onToggleRecord: () => void;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
 }
 
 export const TransportBar: React.FC<TransportBarProps> = ({
   title,
-  connected,
+  connected: _connected,
   paused,
   speed,
   isVec,
@@ -53,6 +57,8 @@ export const TransportBar: React.FC<TransportBarProps> = ({
   onToggleViewMode,
   onPreset,
   onToggleRecord,
+  theme,
+  onToggleTheme,
 }) => {
   return (
     <header className="h-12 px-3 bg-[var(--secondary)] border-b border-[var(--border)] flex items-center justify-between gap-3 text-xs">
@@ -60,23 +66,12 @@ export const TransportBar: React.FC<TransportBarProps> = ({
         <span className="font-semibold text-sm tracking-tight text-[var(--text-primary)]">
           {title}
         </span>
-        <span
-          title={connected ? "WebSocket connected" : "Disconnected — reconnecting"}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[10px] text-[var(--text-secondary)]"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              connected ? "bg-emerald-500" : "bg-amber-500 animate-pulse"
-            }`}
-          />
-          {connected ? "Live" : "Offline"}
-        </span>
       </div>
 
       <div className="flex items-center gap-1.5">
         <button
           onClick={onPlayPause}
-          className="px-2.5 py-1.5 rounded bg-[var(--accent)] hover:opacity-90 text-[var(--text-primary)] font-medium flex items-center gap-1"
+          className="px-2.5 py-1.5 rounded bg-[var(--accent)] hover:opacity-90 text-white font-medium flex items-center gap-1"
         >
           {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
           {paused ? "Play" : "Pause"}
@@ -166,12 +161,20 @@ export const TransportBar: React.FC<TransportBarProps> = ({
           onClick={onToggleRecord}
           className={`ml-1 px-2 py-1 rounded border flex items-center gap-1 ${
             recording
-              ? "bg-[var(--error)] border-[var(--error)] text-[var(--text-primary)] animate-pulse"
+              ? "bg-[var(--error)] border-[var(--error)] text-white animate-pulse"
               : "bg-[var(--surface)] border-[var(--border)] hover:brightness-110 text-[var(--text-secondary)]"
           }`}
         >
           <Video className="w-3.5 h-3.5" />
           {recording ? "Stop" : "Rec"}
+        </button>
+
+        <button
+          onClick={onToggleTheme}
+          title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          className="ml-1 p-1.5 rounded bg-[var(--surface)] border border-[var(--border)] hover:brightness-110 text-[var(--text-secondary)] flex items-center"
+        >
+          {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
       </div>
     </header>

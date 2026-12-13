@@ -9,13 +9,14 @@ from pathlib import Path
 
 import numpy as np
 import pybullet as p
+import pybullet_data
 
 import joltsim
 
-ROOT = Path(__file__).resolve().parents[2]
-PANDA_URDF = ROOT / "bullet3/examples/pybullet/gym/pybullet_data/franka_panda/panda.urdf"
-A1_URDF = ROOT / "bullet3/examples/pybullet/gym/pybullet_data/a1/a1.urdf"
-PYBULLET_DATA = ROOT / "bullet3/examples/pybullet/gym/pybullet_data"
+PANDA_URDF = joltsim.get_asset_path("franka_panda/panda.urdf")
+A1_URDF = joltsim.get_asset_path("a1/a1.urdf")
+PYBULLET_DATA = Path(pybullet_data.getDataPath())
+PB_PANDA_URDF = PYBULLET_DATA / "franka_panda/panda.urdf"
 
 
 def run_panda_case(payload_ratio: float, vel_steps: int, pos_steps: int, substeps: int, min_inertia: float):
@@ -67,7 +68,7 @@ def run_panda_pybullet_ref(payload_ratio: float):
     p.setAdditionalSearchPath(str(PYBULLET_DATA), physicsClientId=cid)
     p.setGravity(0, 0, -9.81, physicsClientId=cid)
     p.setTimeStep(1.0 / 240.0, physicsClientId=cid)
-    robot = p.loadURDF(str(PANDA_URDF), [0, 0, 0], useFixedBase=True, physicsClientId=cid)
+    robot = p.loadURDF(str(PB_PANDA_URDF), [0, 0, 0], useFixedBase=True, physicsClientId=cid)
     joints = [j for j in range(p.getNumJoints(robot, physicsClientId=cid))
               if p.getJointInfo(robot, j, physicsClientId=cid)[2] != p.JOINT_FIXED]
     if payload_ratio > 0.0:

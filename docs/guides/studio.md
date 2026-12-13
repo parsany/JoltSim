@@ -17,6 +17,12 @@ w.optimize_broadphase()
 launch(w, host="127.0.0.1", port=8765, open_browser=True, block=True)
 ```
 
+## Interactive Features
+- **Light / Dark Theme:** Toggle via the Sun/Moon button in the top bar (persisted in `localStorage`).
+- **Shift+Drag Perturbation:** Hold `Shift` and drag any dynamic body to apply a critically damped spring-damper force toward the cursor.
+- **IK Gizmo & Joint Sliders:** Enable the IK gizmo or adjust joint targets directly from the right panel.
+- **Multi-Env Grid View:** Pass a `VecWorld` (or run `python examples/viewer_demo.py --vec`) to inspect parallel environments in a grid or single-env view.
+
 ## Programmatic Debug Lines
 
 When driving `ViewerServer` non-blockingly from Python, overlay 3D trajectories, target axes, or grasp vectors:

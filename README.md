@@ -112,8 +112,9 @@ python examples/viewer_demo.py --no-browser --port 8765
 | `clutter` (Panda + 100 objs) | 8 | 8,265 | 535 | 2,729 | 3.03x |
 | `clutter` (Panda + 100 objs) | 64 | 10,869 | — | 1,676 | **6.48x** |
 
-- **3-Engine Dynamics Validation ([`tests/test_cross_engine_validation.py`](tests/test_cross_engine_validation.py), [`tests/test_dynamics_crosscheck.py`](tests/test_dynamics_crosscheck.py)):** Full RNEA inverse dynamics ($M(q)\ddot{q} + C(q,\dot{q})\dot{q} + g(q)$), Jacobians, and mass matrices are cross-checked against **MuJoCo 4.0.1** and **PyBullet 3.2.7**.
-- **Stability:** Franka Panda steady-state joint anchor separation is **0.037–0.046 mm** across 0x–20x payloads; Unitree A1 10s stand+trot steady separation is **0.390 mm**.
+- **3-Engine Dynamics Validation ([`tests/test_cross_engine_validation.py`](tests/test_cross_engine_validation.py), [`tests/test_dynamics_crosscheck.py`](tests/test_dynamics_crosscheck.py)):** Full RNEA inverse dynamics ($M(q)\ddot{q} + C(q,\dot{q})\dot{q} + g(q)$), Jacobians, mass matrices, energy conservation, restitution, ramp friction, and raycast hit accuracy are cross-checked against **MuJoCo 4.0.1**, **PyBullet 3.2.7**, and analytical physics.
+- **Validation & Speed-vs-Accuracy Suite ([`examples/README.md`](examples/README.md)):** Repeatable scripts (`examples/01_panda_validation.py` through `examples/05_lidar_validation.py`, run together via `examples/run_validation_suite.py`) exporting CSVs and Pareto SVG plots for Franka Panda, Unitree A1, contact/energy tests, 666-object clutter, and batched LiDAR.
+- **Stability:** Franka Panda steady-state joint anchor separation is **0.037–0.046 mm** across 0x–20x payloads; Unitree A1 10s stand+trot steady separation is **0.390 mm** (`benchmarks/bench_stability.py`).
 - **CUDA PPO (`PandaReach-v0`, 32 envs, RTX 3070 Ti):** **8,594 SPS** end-to-end (`examples/train_ppo.py`).
 
 ## Documentation

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, TransformControls } from "@react-three/drei";
 import * as THREE from "three";
 import { SceneMetadata, SimFrame } from "../types/protocol";
@@ -29,6 +29,8 @@ const CameraController: React.FC<CameraControllerProps> = ({ preset, presetNonce
 };
 
 interface PerturbControllerProps {
+  metadata: SceneMetadata | null;
+  latestFrameRef: React.MutableRefObject<SimFrame | null>;
   dragRef: React.MutableRefObject<{
     active: boolean;
     bodyIdx: number;
@@ -41,18 +43,23 @@ interface PerturbControllerProps {
 }
 
 const PerturbController: React.FC<PerturbControllerProps> = ({
+  metadata,
+  latestFrameRef,
   dragRef,
   perturbArrowRef,
   onApplyForce,
   onEndDrag,
 }) => {
   const { camera, gl } = useThree();
+  const targetRef = useRef(new THREE.Vector3());
+  const prevPosRef = useRef(new THREE.Vector3());
+  const hasTargetRef = useRef(false);
 
   useEffect(() => {
     const dom = gl.domElement;
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
-    const target = new THREE.Vector3();
+    const hit = new THREE.Vector3();
 
     const onMove = (ev: PointerEvent) => {
       const d = dragRef.current;
@@ -61,27 +68,20 @@ const PerturbController: React.FC<PerturbControllerProps> = ({
       ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(ndc, camera);
-      if (raycaster.ray.intersectPlane(d.plane, target)) {
-        const delta = target.clone().sub(d.hitPoint);
-        const k = 120.0;
-        const f = delta.multiplyScalar(k);
-        if (f.length() > 250.0) f.setLength(250.0);
-        onApplyForce(
-          d.bodyIdx,
-          [f.x, f.y, f.z],
-          [d.hitPoint.x, d.hitPoint.y, d.hitPoint.z]
-        );
-        perturbArrowRef.current = {
-          active: true,
-          start: [d.hitPoint.x, d.hitPoint.y, d.hitPoint.z],
-          end: [target.x, target.y, target.z],
-        };
+      if (raycaster.ray.intersectPlane(d.plane, hit)) {
+        hit.z = Math.max(0.02, hit.z);
+        if (!hasTargetRef.current) {
+          prevPosRef.current.copy(d.hitPoint);
+          hasTargetRef.current = true;
+        }
+        targetRef.current.copy(hit);
       }
     };
 
     const onUp = () => {
       if (dragRef.current.active) {
         dragRef.current.active = false;
+        hasTargetRef.current = false;
         perturbArrowRef.current.active = false;
         onEndDrag();
       }
@@ -93,7 +93,50 @@ const PerturbController: React.FC<PerturbControllerProps> = ({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [camera, gl, dragRef, perturbArrowRef, onApplyForce, onEndDrag]);
+  }, [camera, gl, dragRef, perturbArrowRef, onEndDrag]);
+
+  useFrame((_, frameDt) => {
+    const d = dragRef.current;
+    if (!d.active) {
+      hasTargetRef.current = false;
+      return;
+    }
+    const target = hasTargetRef.current ? targetRef.current : d.hitPoint;
+    const frame = latestFrameRef.current;
+    const curPos =
+      frame && d.bodyIdx * 3 + 2 < frame.bodyPos.length
+        ? new THREE.Vector3(
+            frame.bodyPos[d.bodyIdx * 3],
+            frame.bodyPos[d.bodyIdx * 3 + 1],
+            frame.bodyPos[d.bodyIdx * 3 + 2]
+          )
+        : d.hitPoint.clone();
+
+    if (!hasTargetRef.current) {
+      prevPosRef.current.copy(curPos);
+      targetRef.current.copy(d.hitPoint);
+      hasTargetRef.current = true;
+    }
+
+    const dt = Math.max(frameDt, 1.0 / 120.0);
+    const vel = curPos.clone().sub(prevPosRef.current).divideScalar(dt);
+    prevPosRef.current.copy(curPos);
+
+    const mass = Math.max(0.05, metadata?.bodies[d.bodyIdx]?.mass ?? 1.0);
+    const delta = target.clone().sub(curPos);
+    const k = 18.0 * mass;
+    const c = 6.0 * mass;
+    const maxF = 25.0 * mass;
+    const f = delta.multiplyScalar(k).sub(vel.multiplyScalar(c));
+    if (f.length() > maxF) f.setLength(maxF);
+
+    onApplyForce(d.bodyIdx, [f.x, f.y, f.z], [curPos.x, curPos.y, curPos.z]);
+    perturbArrowRef.current = {
+      active: true,
+      start: [curPos.x, curPos.y, curPos.z],
+      end: [target.x, target.y, target.z],
+    };
+  });
 
   return null;
 };
@@ -117,6 +160,7 @@ interface Viewport3DProps {
   preset: CameraPreset;
   presetNonce: number;
   canvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
+  theme: "dark" | "light";
 }
 
 export const Viewport3D: React.FC<Viewport3DProps> = ({
@@ -138,6 +182,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   preset,
   presetNonce,
   canvasRef,
+  theme,
 }) => {
   const ikTargetRef = useRef<THREE.Mesh | null>(null);
   const [orbitEnabled, setOrbitEnabled] = useState(true);
@@ -187,7 +232,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }}
         onPointerMissed={() => onSelectBody(null)}
       >
-        <color attach="background" args={["#F8FAFC"]} />
+        <color attach="background" args={[theme === "light" ? "#F1F5F9" : "#182234"]} />
+        <fog attach="fog" args={[theme === "light" ? "#F1F5F9" : "#182234", theme === "light" ? 9 : 8, theme === "light" ? 24 : 22]} />
         <ambientLight intensity={0.55} />
         <directionalLight
           position={[4, -4, 7]}
@@ -213,13 +259,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           cellColor="#CBD5E1"
           sectionSize={2}
           sectionThickness={1.2}
-          sectionColor="#94A3B8"
-          fadeDistance={18}
+          sectionColor={theme === "light" ? "#94A3B8" : "#64748B"}
+          fadeDistance={22}
         />
 
         <CameraController preset={preset} presetNonce={presetNonce} />
         <OrbitControls makeDefault enabled={orbitEnabled} target={[0, 0, 0.4]} />
         <PerturbController
+          metadata={metadata}
+          latestFrameRef={latestFrameRef}
           dragRef={dragRef}
           perturbArrowRef={perturbArrowRef}
           onApplyForce={onApplyForce}

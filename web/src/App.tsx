@@ -22,6 +22,22 @@ export function App() {
   const [preset, setPreset] = useState<CameraPreset>("persp");
   const [presetNonce, setPresetNonce] = useState(0);
   const [recording, setRecording] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      return localStorage.getItem("joltsim-theme") === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("joltsim-theme", theme);
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }, [theme]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -115,6 +131,8 @@ export function App() {
           setPresetNonce((n) => n + 1);
         }}
         onToggleRecord={handleToggleRecord}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
       />
 
       <div className="flex-1 flex min-h-0">
@@ -149,6 +167,7 @@ export function App() {
             preset={preset}
             presetNonce={presetNonce}
             canvasRef={canvasRef}
+            theme={theme}
           />
           <TelemetryHUD
             simTime={hudState.simTime}
