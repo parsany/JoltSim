@@ -16,7 +16,9 @@ copyright = "2026, JoltSim Contributors (Apache-2.0)"
 try:
     release = pkg_version("joltsim")
 except PackageNotFoundError:
-    release = "0.2.0"
+    import tomllib
+
+    release = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 version = ".".join(release.split(".")[:2])
 
