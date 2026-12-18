@@ -30,7 +30,15 @@ from joltsim.urdf import UrdfModel, load_urdf
 try:
     __version__ = _pkg_version("joltsim")
 except PackageNotFoundError:
-    __version__ = "0.2.0"
+    from pathlib import Path
+    import tomllib
+
+    _pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    __version__ = (
+        tomllib.loads(_pyproject.read_text(encoding="utf-8"))["project"]["version"]
+        if _pyproject.is_file()
+        else "0.0.0"
+    )
 
 __all__ = [
     "__version__",

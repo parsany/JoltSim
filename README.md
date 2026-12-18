@@ -120,9 +120,9 @@ python examples/viewer_demo.py --no-browser --port 8765
 ## Documentation
 
 See the full documentation in [docs/index.md](docs/index.md):
-- [API Reference](docs/api.md) (`World`, `VecWorld`, loaders, IK/RNEA, `get_aabb`, `joltsim.camera`, `to_torch`)
-- [Vectorized RL & Gymnasium Envs](docs/rl_and_envs.md)
-- [JoltSim Studio (3D Browser UI)](docs/studio.md)
+- [API Reference](docs/api/python.md) (`World`, `VecWorld`, loaders, IK/RNEA, `get_aabb`, `joltsim.camera`, `to_torch`)
+- [Vectorized RL & Gymnasium Envs](docs/guides/rl_and_torch.md)
+- [JoltSim Studio (3D Browser UI)](docs/guides/studio.md)
 - [Benchmarks & Validation](docs/benchmarks.md)
 
 ## Roadmap

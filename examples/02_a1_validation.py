@@ -111,6 +111,7 @@ def run_mujoco_a1(total_steps: int, stand_steps: int, dt: float, substeps: int) 
         actuated_kv=3.0,
     )
     m.opt.timestep = dt / substeps
+    m.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     zs = []
     t0 = time.perf_counter()
     for step in range(total_steps):

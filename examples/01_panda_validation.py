@@ -21,7 +21,7 @@ from validation_common import RESULTS_DIR, env_metadata, load_urdf_in_mujoco, ma
 def check_dynamics_accuracy() -> Dict[str, float]:
     """Compare mass matrix M(q) and RNEA inverse dynamics against MuJoCo on identical URDF."""
     urdf_path = joltsim.get_asset_path("franka_panda/panda.urdf")
-    panda = joltsim.load_urdf(urdf_path, fixed_base=True, merge_fixed_links=False, min_inertia_diag=0.0)
+    panda = joltsim.load_urdf(urdf_path, fixed_base=True, merge_fixed_links=True, min_inertia_diag=0.0)
     w = joltsim.World()
     w.set_gravity(0.0, 0.0, -9.81)
     art_idx = w.add_articulation(panda.desc)
@@ -31,13 +31,13 @@ def check_dynamics_accuracy() -> Dict[str, float]:
     qd = np.array([0.4, -0.3, 0.2, 0.5, -0.4, 0.3, -0.2, 0.0, 0.0], dtype=np.float32)
     qdd = np.array([0.5, 0.2, -0.3, 0.4, -0.2, 0.1, 0.3, 0.0, 0.0], dtype=np.float32)
 
-    # Set MuJoCo state & compute full M and RNEA
+    # Set MuJoCo state & compute full M and RNEA (set qacc after mj_forward so it isn't overwritten)
     d_mj.qpos[:] = q
     d_mj.qvel[:] = qd
-    d_mj.qacc[:] = qdd
     mujoco.mj_forward(m_mj, d_mj)
     M_mj = np.zeros((m_mj.nv, m_mj.nv), dtype=np.float64)
     mujoco.mj_fullM(m_mj, d_mj, M_mj)
+    d_mj.qacc[:] = qdd
     mujoco.mj_inverse(m_mj, d_mj)
     tau_mj = np.asarray(d_mj.qfrc_inverse, dtype=np.float64)
 

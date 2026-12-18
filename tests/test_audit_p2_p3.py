@@ -280,5 +280,13 @@ def test_p2_path_traversal_guards_and_web_static_built(tmp_path: Path):
     with pytest.raises(ValueError):
         _resolve_mesh_path("/etc/passwd", tmp_path)
 
-    static_index = Path(__file__).resolve().parents[1] / "python" / "joltsim" / "viewer" / "static" / "index.html"
+    static_dir = Path(__file__).resolve().parents[1] / "python" / "joltsim" / "viewer" / "static"
+    static_index = static_dir / "index.html"
     assert static_index.is_file()
+    import re
+
+    html = static_index.read_text(encoding="utf-8")
+    refs = re.findall(r'(?:src|href)="/(assets/[^"]+)"', html)
+    assert refs, "index.html should reference built Studio JS/CSS assets"
+    for rel in refs:
+        assert (static_dir / rel).is_file(), f"Missing built Studio asset: {rel}"

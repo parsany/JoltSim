@@ -41,8 +41,8 @@ python examples/run_validation_suite.py           # Full sweeps
 
 | Experiment | Scope | Observed Highlights |
 | --- | --- | --- |
-| `examples/01_panda_validation.py` | Panda Jacobian, sine tracking, 10s hold & solver sweep vs. MuJoCo/PyBullet | Jacobian RMSE `4.13e-09`, trajectory RMSE `0.0156 rad` vs. MuJoCo |
-| `examples/02_a1_validation.py` | Unitree A1 stand + trot tilt, momentum, & `dt`/substep sweep vs. MuJoCo/PyBullet | `0.399 mm` steady joint separation at `60 Hz / 4 substeps` |
+| `examples/01_panda_validation.py` | Panda $M(q)$, $J(q)$, RNEA, sine tracking, 10s hold & solver sweep vs. MuJoCo/PyBullet | `M0` RMSE `1.29e-07`, `RNEA` RMSE `1.65e-06 Nm`, `J0` RMSE `4.13e-09`, trajectory RMSE `0.0156 rad` vs. MuJoCo |
+| `examples/02_a1_validation.py` | Unitree A1 stand + trot tilt, momentum, & `dt`/substep sweep vs. MuJoCo (`implicitfast`) & PyBullet | `0.399 mm` steady joint separation at `60 Hz / 4 substeps` |
 | `examples/03_contacts_and_energy.py` | Double-pendulum energy drift, restitution $e^2$, Coulomb ramp, & 5-box stack | Restitution error `< 0.001`, ramp sliding/rolling error `0.26–0.51%`, stack pen `0.002 mm` |
-| `examples/04_clutter_666_pareto.py` | 666 falling boxes/spheres across JoltSim, MuJoCo 4.0.1, PyBullet | **238.5 steps/s** (`1.62x` MuJoCo, `9.9x` PyBullet) with `0.79 mm` penetration |
-| `examples/05_lidar_validation.py` | Hit distance/normal accuracy vs. Analytical & MuJoCo `mj_multiRay`, 1–64 env scaling | Distance RMSE `4.01e-07 m`, normal RMSE `2.78e-07` |
+| `examples/04_clutter_666_pareto.py` | 666 falling boxes/spheres across JoltSim, MuJoCo 4.0.1, PyBullet | `60Hz/s2/v8`: **238.5 steps/s** (`1.62x` MJ, `9.9x` PB, `1.29 mm` pen); `60Hz/s4/v16`: **108.4 steps/s** (`1.36x` MJ, `7.1x` PB, `0.79 mm` pen) |
+| `examples/05_lidar_validation.py` | Hit distance/normal accuracy vs. Analytical & MuJoCo `mj_multiRay`, 1–64 env scaling | Distance RMSE `4.01e-07 m`, normal RMSE `2.78e-07` (`0.72x–0.77x` on 2 spheres; `4.24x–4.64x` on 100-object clutter in `bench_mujoco.py`) |

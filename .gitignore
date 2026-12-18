@@ -13,9 +13,10 @@ JoltPhysics
 build/
 develop-eggs/
 dist/
-joltsim/
+/joltsim/
 docs/_build/
 .wrangler/
+examples/results/
 downloads/
 eggs/
 .eggs/

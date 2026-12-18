@@ -53,6 +53,9 @@ const PerturbController: React.FC<PerturbControllerProps> = ({
   const { camera, gl } = useThree();
   const targetRef = useRef(new THREE.Vector3());
   const prevPosRef = useRef(new THREE.Vector3());
+  const velRef = useRef(new THREE.Vector3());
+  const lastFrameIdRef = useRef<number>(-1);
+  const lastSimTimeRef = useRef<number>(0);
   const hasTargetRef = useRef(false);
 
   useEffect(() => {
@@ -95,10 +98,12 @@ const PerturbController: React.FC<PerturbControllerProps> = ({
     };
   }, [camera, gl, dragRef, perturbArrowRef, onEndDrag]);
 
-  useFrame((_, frameDt) => {
+  useFrame(() => {
     const d = dragRef.current;
     if (!d.active) {
       hasTargetRef.current = false;
+      lastFrameIdRef.current = -1;
+      velRef.current.set(0, 0, 0);
       return;
     }
     const target = hasTargetRef.current ? targetRef.current : d.hitPoint;
@@ -116,18 +121,33 @@ const PerturbController: React.FC<PerturbControllerProps> = ({
       prevPosRef.current.copy(curPos);
       targetRef.current.copy(d.hitPoint);
       hasTargetRef.current = true;
+      lastFrameIdRef.current = frame ? frame.frameId : -1;
+      lastSimTimeRef.current = frame ? frame.simTime : 0;
+      velRef.current.set(0, 0, 0);
     }
 
-    const dt = Math.max(frameDt, 1.0 / 120.0);
-    const vel = curPos.clone().sub(prevPosRef.current).divideScalar(dt);
+    // Only update velocity estimate and send force when a new simulation frame arrives
+    if (!frame || frame.frameId === lastFrameIdRef.current) {
+      perturbArrowRef.current = {
+        active: true,
+        start: [curPos.x, curPos.y, curPos.z],
+        end: [target.x, target.y, target.z],
+      };
+      return;
+    }
+
+    const simDt = Math.max(frame.simTime - lastSimTimeRef.current, 1.0 / 120.0);
+    velRef.current.copy(curPos).sub(prevPosRef.current).divideScalar(simDt);
     prevPosRef.current.copy(curPos);
+    lastFrameIdRef.current = frame.frameId;
+    lastSimTimeRef.current = frame.simTime;
 
     const mass = Math.max(0.05, metadata?.bodies[d.bodyIdx]?.mass ?? 1.0);
     const delta = target.clone().sub(curPos);
     const k = 18.0 * mass;
     const c = 6.0 * mass;
     const maxF = 25.0 * mass;
-    const f = delta.multiplyScalar(k).sub(vel.multiplyScalar(c));
+    const f = delta.multiplyScalar(k).sub(velRef.current.clone().multiplyScalar(c));
     if (f.length() > maxF) f.setLength(maxF);
 
     onApplyForce(d.bodyIdx, [f.x, f.y, f.z], [curPos.x, curPos.y, curPos.z]);
